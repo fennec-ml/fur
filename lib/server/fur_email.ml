@@ -40,6 +40,8 @@ let to_email ?stylesheet v =
   | None -> Fur.to_html v (* no stylesheet installed → plain HTML, no inlining *)
   | Some t -> Fur.to_html_styled ~style:(style_of t) v
 
+let to_text v = Fur.Data.with_context @@ fun () -> Fur.Data.rendered ~same:true @@ fun () -> Fur.to_text v
+
 let%test "an element gets the rules of its scope: of its tag, then of each class, and its own style is the last word" =
   let stylesheet = of_rules [ ("x", "p", "margin: 0"); ("x", ".note", "color: red"); ("x", ".note", "color: blue"); ("y", "p", "color: green") ] in
   let p attrs = to_email ~stylesheet (Fur.h "p" attrs [ Fur.text "hi" ]) in

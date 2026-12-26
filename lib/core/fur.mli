@@ -214,6 +214,13 @@ val document : vnode -> string
 (** [style] may give each element declarations of CSS. They come first in its own [style], so what the element says itself wins. *)
 val to_html_styled : style:(tag:string -> attrs:(string * string) list -> string option) -> vnode -> string
 
+(** The same as a text: a mail has one beside its HTML, a search index and the description of a page want nothing else. Paragraphs have an empty line between
+    them, a link its address behind it, a list its points, and a table its columns. *)
+val to_text : vnode -> string
+
+(** Changes the [href], [src] and [action] of all that is in there. What leaves the site has to name it: [map_links (( ^ ) "https://den.example") page]. *)
+val map_links : (string -> string) -> vnode -> vnode
+
 (** {1 For both sides} *)
 
 (** The seconds since 1970. *)

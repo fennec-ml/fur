@@ -9,6 +9,7 @@ include Event
 module Browser = Browser
 
 include Markup
+let to_text = Plain.to_text
 include Props
 
 module Head = Head

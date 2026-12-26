@@ -298,6 +298,19 @@ let%test_unit "raw passthrough" =
   Hunt_unit.check_eq "raw passthrough"
     ~expected:"<x>" ~got:(to_html (raw "<x>"))
 
+(* A component is changed as it is drawn. *)
+let rec map_links f = function
+  | (Text _ | Raw _) as v -> v
+  | Fragment (m, l) -> Fragment (m, List.map (map_links f) l)
+  | Comp (m, c) -> Comp (m, { c with setup = (fun () -> let view = c.setup () in fun () -> map_links f (view ())) })
+  | Elem e ->
+    let link = function Attr ((("href" | "src" | "action") as name), there) -> Attr (name, f there) | attr -> attr in
+    Elem { e with attrs = List.map link e.attrs; children = List.map (map_links f) e.children }
+
+let%test "links are changed wherever they are, in a component too" =
+  to_html (map_links (( ^ ) "https://x.test") (h "p" [] [ comp ~cid:"c" (fun () () -> h "a" [ attr "href" "/a"; attr "title" "/a" ] []); h "img" [ attr "src" "/b" ] [] ]))
+  = {|<p><a href="https://x.test/a" title="/a"></a><img src="https://x.test/b"/></p>|}
+
 let to_html_of make = to_html (make () ())   (* a component's setup () then render () → HTML, in one call *)
 let to_html_styled ~style v = html_with style v
 

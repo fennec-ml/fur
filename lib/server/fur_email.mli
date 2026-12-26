@@ -18,3 +18,6 @@ val install : (string * string * string) list -> unit
 
 (** The HTML of a mail. A class counts more than an element, and what stands in the [style] of an element more than both. *)
 val to_email : ?stylesheet:t -> Fur.vnode -> string
+
+(** The text that a mail has beside its HTML, {!Fur.to_text}: some read nothing else, and a mail without one is taken for junk sooner. *)
+val to_text : Fur.vnode -> string
