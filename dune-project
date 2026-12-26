@@ -48,6 +48,10 @@
    (>= v0.17.0))
   (ppxlib
    (>= 0.36.0))
+  (eio_main
+   (and
+    (>= 1.2)
+    :with-test))
   (hunt
    (and
     (>= 0.1.4)
