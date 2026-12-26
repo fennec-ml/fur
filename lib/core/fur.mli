@@ -474,8 +474,10 @@ module Router : sig
   (** With the path that the app is mounted at, and the page for whatever has none. *)
   val make : ?base:string -> ?not_found:page -> unit -> t
 
-  (** The first that fits is taken. [:name] is one segment, and [*rest] at the end all that are left. *)
-  val page : ?name:string -> string -> page -> t -> t
+  (** The first that fits is taken. [:name] is one segment, and [*rest] at the end all that are left.
+      @param apart whether a link there loads it, and a link from there loads the next one, because the server has something to say first: who may
+        open it. Only its own query changes without that (default: [false]) *)
+  val page : ?name:string -> ?apart:bool -> string -> page -> t -> t
 
   (** An address that the server answers in a way of its own, a form perhaps: a link there loads it. It stands before a {!page} that
       would take it as well, as [/products/new] before [/products/:id]. *)
@@ -494,7 +496,7 @@ module Router : sig
 
   val ext : ('a, unit, string) format -> 'a
 
-  (** Whether a link goes to a page of this app. *)
+  (** Whether a link on the page that is shown goes to a page of this app, and is followed without loading it. *)
   val handles : t -> string -> bool
 
   val base : t -> string

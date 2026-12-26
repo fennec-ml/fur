@@ -10,7 +10,7 @@ module Platform = Fur_platform
 type page = unit -> (unit -> vnode)
 
 (* without a page the server answers there in a way of its own *)
-type route = { pattern : Matcher.t; name : string; page : page option }
+type route = { pattern : Matcher.t; name : string; page : page option; apart : bool }
 type t = { base : string; mutable routes : route list; not_found : page option;
            current : string signal; mutable cur_params : Matcher.params;
            search : (string * string) list signal;  (* the current URL's query, decoded *)
@@ -49,19 +49,20 @@ let is_missing rel = Data.seed missing_key = Some rel
 (* A page says that what it should show does not exist. The outlet forgets it with the next render, so it has to be said in each. *)
 let mark_not_found () = (current ()).last_not_found <- true
 
-let page ?name pattern p t =
-  t.routes <- t.routes @ [ { pattern = Matcher.of_string pattern; name = Option.value name ~default:pattern; page = Some p } ];
+let page ?name ?(apart = false) pattern p t =
+  t.routes <- t.routes @ [ { pattern = Matcher.of_string pattern; name = Option.value name ~default:pattern; page = Some p; apart } ];
   t
 
 let elsewhere pattern t =
-  t.routes <- t.routes @ [ { pattern = Matcher.of_string pattern; name = pattern; page = None } ];
+  t.routes <- t.routes @ [ { pattern = Matcher.of_string pattern; name = pattern; page = None; apart = false } ];
   t
 
-(* the page of the first route that takes a relative path, and what stands in its holes *)
-let route t rel =
+(* the first route that takes a relative path, and what stands in its holes *)
+let first t rel =
   let names = Path.split rel in
-  let found = List.find_map (fun r -> Option.map (fun params -> (r.page, params)) (Matcher.read r.pattern names)) t.routes in
-  Option.bind found (fun (page, params) -> Option.map (fun page -> (page, params)) page)
+  List.find_map (fun r -> Option.map (fun params -> (r, params)) (Matcher.read r.pattern names)) t.routes
+
+let route t rel = Option.bind (first t rel) (fun (r, params) -> Option.map (fun page -> (page, params)) r.page)
 
 let relativize base abs =
   if base = "" || base = "/" || not (Path.covers base abs) then abs
@@ -105,7 +106,9 @@ let handles (t : t) (href : string) : bool =
   (* with two slashes at its beginning it names another host *)
   let of_this_host = String.starts_with ~prefix:"/" cut && not (String.starts_with ~prefix:"//" cut) in
   let path = Path.plain cut in
-  of_this_host && Path.covers t.base path && Option.is_some (route t (relativize t.base path))
+  let here = peek t.current and there = relativize t.base path in
+  let apart rel = match first t rel with Some (r, _) -> r.apart | None -> false in
+  of_this_host && Path.covers t.base path && Option.is_some (route t there) && (here = there || not (apart here || apart there))
 
 let%test "an app handles only its own routes: a server page on the same host is a full load" =
   let dummy _ = fun () -> Markup.text "" in
@@ -120,6 +123,13 @@ let%test "an app handles only its own routes: a server page on the same host is 
   (* only paths under the app's base: "/new" is not the tool's "/:pack" *)
   && (let tool = make ~base:"/p" () |> page "/:pack" dummy in
       handles tool "/p/sand" && (not (handles tool "/new")) && not (handles tool "/px/sand"))
+
+let%test "a page that stands apart is loaded, and so is the next one; its own query is not" =
+  let blank () () = Markup.text "" in
+  let shop = make ~base:"/shop" () |> page "/" blank |> page "/about" blank |> page ~apart:true "/orders/:id" blank in
+  let from here = set shop.current (relativize "/shop" here); handles shop in
+  (not (from "/shop" "/shop/orders/7")) && from "/shop" "/shop/about"
+  && (not (from "/shop/orders/7" "/shop/about")) && (not (from "/shop/orders/7" "/shop/orders/8")) && from "/shop/orders/7" "/shop/orders/7?tab=mail"
 
 let%test "an address that the server answers by itself is no page of the app, though a pattern behind it would take it" =
   let shop = make ~base:"/shop" () |> elsewhere "/products/new" |> page "/products/:id" (fun () () -> Markup.text "") in
