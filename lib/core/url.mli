@@ -1,4 +1,4 @@
-(** Paths, queries and links with query parameters, the same on both sides.
+(** Builds addresses, the same on both sides.
 
     {@ocaml mlx[
       let next ~words ~page () =

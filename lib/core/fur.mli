@@ -23,7 +23,7 @@
     Data that arrives by itself, over a socket for instance, goes into one as well: whoever receives it calls {!set}. *)
 type 'a signal
 
-(** Local state: what one component alone knows, with what it is in the beginning. [let count = signal 0 in] is a local counter, [let open_ = signal false in] a boolean
+(** Fur's local state: what one component alone knows, with what it is in the beginning. [let count = signal 0 in] is a local counter, [let open_ = signal false in] a boolean
     to toggle. An SSR page shows that first value, and it lives in the browser from there. A {!set} to something equal is no change. Equal is what [=] says, or for a value with a function in it, the same one; [eq] decides otherwise. *)
 val signal : ?eq:('a -> 'a -> bool) -> 'a -> 'a signal
 
@@ -222,7 +222,6 @@ val now : unit -> float
 (** Format a timestamp as a date or a time, and read one: [Time.date], [Time.clock], [Time.ago]. *)
 module Time = Time
 
-(** Links with query parameters, and what is in a path. *)
 module Url = Url
 
 (** How a value becomes JSON and comes back, by the library of your choice. *)
@@ -343,7 +342,7 @@ module Data : sig
     val fn : (unit -> 'a) -> 'a t
   end
 
-  (** A text that the server fetches for this component. What only this browser knows is a {!signal}. *)
+  (** A text that the server fetches for this component. What only this browser knows is local state, a {!val:signal}. *)
   val local : string -> fallback:string -> string Server_only.t -> string t
   val model_local : 'a Json.t -> string -> fallback:'a -> 'a Server_only.t -> 'a t
 
@@ -431,10 +430,10 @@ val param_or : string -> string -> string
 (** Read the URL path of this page in a component, a layout or a page: ["/foxes/7"]. A nav highlights its active link with it: [class={if pathname () = "/about" then "here" else ""}]. *)
 val pathname : unit -> string
 
-(** Read a URL query parameter in any view, a page, a component or that of a form: [query "page"] at [/foxes?page=2] is [Some "2"]. *)
+(** Get a URL query parameter. Read it in any view, a page, a component or that of a form: [query "page"] at [/foxes?page=2] is [Some "2"]. *)
 val query : string -> string option
 
-(** All query parameters of the URL, in their order. *)
+(** All of them, in their order. *)
 val query_params : unit -> (string * string) list
 
 (** A link within the app: [<a href={p "/tags/%s?page=%d" tag 2}>]. It knows where the app is mounted, and whatever is put in is escaped.
