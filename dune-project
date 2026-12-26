@@ -2,6 +2,8 @@
 
 (name fur)
 
+(implicit_transitive_deps false)
+
 (using menhir 2.1)
 
 (dialect
@@ -40,13 +42,15 @@
    (>= 6.3.2))
   (js_of_ocaml-ppx
    (>= 6.3.2))
-  menhir
-  menhirLib
-  ocaml-compiler-libs
-  paw-path
+  (menhir
+   (and (>= 20210419) :build))
+  (menhirLib
+   (and (>= 20210419) :build))
+  (ocaml-compiler-libs
+   (>= v0.17.0))
   (ppxlib
-   (>= 0.36))
+   (>= 0.36.0))
   (hunt
    (and
-    (>= 0.1.3)
+    (>= 0.1.4)
     :with-test))))

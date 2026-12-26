@@ -1,0 +1,7 @@
+let make ~start () =
+  let count = signal start in
+  <p class="counter">
+    <button onClick={count -= 1}>−</button>
+    <output>{!count}</output>
+    <button onClick={count += 1}>+</button>
+  </p>

@@ -1,0 +1,12 @@
+; What fur.ppx does to a file, for a ppx that does more in the same process.
+
+(library
+ (name fur_ppx_rules)
+ (public_name fur.ppx.rules)
+ (libraries ppxlib fur_html_spec fur.tools)
+ (inline_tests
+  (backend hunt.ppx))
+ (preprocess
+  (pps ppxlib.metaquot untested))
+ (instrumentation
+  (backend hunt.ppx)))

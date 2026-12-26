@@ -1,0 +1,26 @@
+; The programs, as dune and an editor start them.
+
+(test
+ (name test_command)
+ (package fur)
+ (modules test_command)
+ (deps ../../bin/fur.exe)
+ (libraries compiler-libs.common hunt.unit)
+ (preprocess
+  (pps hunt.ppx)))
+
+; An editor's questions to ocamlmerlin-fur, where merlin is there to ask them
+(test
+ (name reader)
+ (package fur)
+ (modules reader reader_test)
+ (libraries
+  unix
+  compiler-libs.common
+  (select
+   reader_test.ml
+   from
+   (merlin-extend -> reader_test.real.ml)
+   (-> reader_test.none.ml)))
+ (action
+  (run %{test} %{exe:../../bin/merlin/ocamlmerlin_fur.exe})))

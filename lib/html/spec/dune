@@ -1,0 +1,5 @@
+; HTML's elements and attributes, as a table for the ppx and for fur.html. No app has it in it.
+
+(library
+ (name fur_html_spec)
+ (package fur))

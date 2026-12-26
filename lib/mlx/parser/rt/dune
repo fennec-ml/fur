@@ -1,0 +1,6 @@
+; What the grammar is written with. A library of its own: menhir takes the parser for one that needs its own wrapper otherwise.
+(library
+ (name fur_mlx_parser_rt)
+ (flags
+  (:standard -w -a -open Astlib -open Astlib.Ast_501 -open Mlx_shim))
+ (libraries ppxlib.ast ppxlib.astlib compiler-libs.common ocaml-compiler-libs.common ocaml-compiler-libs.shadow mlx_shim))

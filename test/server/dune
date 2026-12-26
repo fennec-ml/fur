@@ -1,7 +1,8 @@
-; Pages as a server renders them: at the same time, in several passes, and those that say no.
+; Pages that are rendered at the same time, by fibers and by domains.
 
-(tests
- (names test_data_isolation test_missing test_render_domains test_render_passes)
+(test
+ (name test_at_the_same_time)
  (package fur)
-
- (libraries fur fur.server eio eio_main))
+ (libraries fur fur.server eio eio_main hunt.unit)
+ (preprocess
+  (pps hunt.ppx)))

@@ -1,0 +1,12 @@
+; It runs on a server and in a browser, so there is no library in it but what differs between the two.
+
+(library
+ (name fur)
+ (public_name fur)
+ (libraries fur.platform)
+ (inline_tests
+  (backend hunt.ppx))
+ (preprocess
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))

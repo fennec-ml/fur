@@ -1,0 +1,11 @@
+; For the program fur alone: whoever depends on Fur compiles nothing of it into their own.
+
+(library
+ (name fur_mlx)
+ (libraries fur_mlx_parser ppxlib.ast compiler-libs.common)
+ (inline_tests
+  (backend hunt.ppx))
+ (preprocess
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))

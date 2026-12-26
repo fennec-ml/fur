@@ -13,11 +13,7 @@
 
 let html (thunk : unit -> Fur.vnode) = Fur.to_html (thunk ())
 
-(* substring search, stdlib only *)
-let has hay needle =
-  let nh = String.length hay and nn = String.length needle in
-  let rec go i = i + nn <= nh && (String.sub hay i nn = needle || go (i + 1)) in
-  nn = 0 || go 0
+let has = Hunt_unit.contains
 
 (* ---- 2. auto-node: {expr} value children of every coercible type, no `node` written ---- *)
 

@@ -1,0 +1,1 @@
+let () = Fur_csr.start_page ~into:"page" (fun () -> <Counter start=3 />)

@@ -1,0 +1,25 @@
+(library
+ (name components)
+ (wrapped false)
+ (modules counter)
+ (libraries fur)
+ (flags (:standard -open Fur))
+ (preprocess (pps fur.ppx)))
+
+(executable
+ (name index)
+ (modules index)
+ (libraries components fur)
+ (flags (:standard -open Fur))
+ (preprocess (pps fur.ppx)))
+
+(executable
+ (name browser)
+ (modules browser)
+ (modes js)
+ (libraries components fur fur.client)
+ (flags (:standard -open Fur))
+ (preprocess (pps fur.ppx)))
+
+(rule
+ (with-stdout-to index.html (run ./index.exe)))

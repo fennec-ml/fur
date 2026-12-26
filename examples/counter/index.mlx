@@ -1,0 +1,10 @@
+let () =
+  print_string
+    (document
+       <html lang="en">
+         <head><title>Counter</title></head>
+         <body>
+           <main id="page"><Counter start=3 /></main>
+           <script src="browser.bc.js"></script>
+         </body>
+       </html>)
