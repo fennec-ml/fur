@@ -11,7 +11,7 @@ type page = unit -> (unit -> vnode)
 
 (* without a page the server answers there in a way of its own *)
 type route = { pattern : Matcher.t; name : string; page : page option; apart : bool; within : (string * page) list; asked : string option }
-type t = { base : string; mutable routes : route list; not_found : page option;
+type t = { base : string; fixed : string list; mutable routes : route list; not_found : page option;
            current : string signal; mutable cur_params : Matcher.params;
            search : (string * string) list signal;  (* the current URL's query, decoded *)
            (* set by [outlet] on every render: true when the current path matched no route (so the
@@ -19,8 +19,8 @@ type t = { base : string; mutable routes : route list; not_found : page option;
               rendering to return a 404 status for an unmatched page. *)
            mutable last_not_found : bool }
 
-let make ?(base = "") ?not_found () =
-  { base; routes = []; not_found; current = signal "/"; cur_params = []; search = signal [];
+let make ?(base = "") ?(fixed = []) ?not_found () =
+  { base; fixed; routes = []; not_found; current = signal "/"; cur_params = []; search = signal [];
     last_not_found = false }
 
 (* The app of this render, so that a page need not name it. A server gives each render a copy of the router with its own path. The [Obj] is safe: only this module has
@@ -118,13 +118,30 @@ let handles (t : t) (href : string) : bool =
   (* with two slashes at its beginning it names another host *)
   let of_this_host = String.starts_with ~prefix:"/" cut && not (String.starts_with ~prefix:"//" cut) in
   let path = Path.plain cut in
+  let query =
+    let behind = String.length cut in
+    if behind < String.length href && href.[behind] = '?' then
+      let query = String.sub href (behind + 1) (String.length href - behind - 1) in
+      Url.parse (match String.index_opt query '#' with Some i -> String.sub query 0 i | None -> query)
+    else []
+  in
   let here = peek t.current and there = relativize t.base path in
   let is_let_in from into =
     let apart = function Some (r, _) -> r.apart | None -> false in
     let has_asked layout = match from with Some (r, _) -> List.mem_assoc layout r.within && part_of here layout = part_of there layout | None -> false in
     not (apart from || apart into) && match into with Some ({ asked = Some layout; _ }, _) -> has_asked layout | _ -> true
   in
-  of_this_host && Path.covers t.base path && Option.is_some (route t there) && (here = there || is_let_in (first t here) (first t there))
+  let stays_fixed () =
+    let said name at query = match Option.bind (first t at) (fun (_, params) -> List.assoc_opt name params) with Some _ as said -> said | None -> List.assoc_opt name query in
+    List.for_all (fun name -> said name here (peek t.search) = said name there query) t.fixed
+  in
+  of_this_host && Path.covers t.base path && Option.is_some (route t there) && (here = there || is_let_in (first t here) (first t there)) && stays_fixed ()
+
+let%test "what is fixed for a page is changed by loading another one, wherever in the address it stands" =
+  let blank () () = Markup.text "" in
+  let site = make ~base:"/s" ~fixed:[ "lang" ] () |> page "/map" blank |> page "/:lang" blank |> page "/:lang/about" blank in
+  let from here = set site.current here; handles site in
+  from "/de" "/s/de/about?x=1#top" && (not (from "/de" "/s/en/about")) && (not (from "/map" "/s/map?lang=de")) && from "/map" "/s/map?x=lang" && not (from "/map" "/s/de")
 
 let%test "an app handles only its own routes: a server page on the same host is a full load" =
   let dummy _ = fun () -> Markup.text "" in

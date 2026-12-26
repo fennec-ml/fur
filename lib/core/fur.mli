@@ -478,8 +478,10 @@ module Router : sig
   type t
   type page = unit -> unit -> vnode
 
-  (** With the path that the app is mounted at, and the page for whatever has none. *)
-  val make : ?base:string -> ?not_found:page -> unit -> t
+  (** With the path that the app is mounted at, and the page for whatever has none.
+      @param fixed parts of an address and names of a query that hold as long as a page is there, as its language may: a link that changes one
+        loads the next page *)
+  val make : ?base:string -> ?fixed:string list -> ?not_found:page -> unit -> t
 
   (** The first that fits is taken. [:name] is one segment, and [*rest] at the end all that are left.
       @param apart whether a link there loads it, and a link from there loads the next one, because the server has something to say first: who may
