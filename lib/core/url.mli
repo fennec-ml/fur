@@ -1,4 +1,4 @@
-(** Paths and queries, the same on both sides.
+(** Paths, queries and links with query parameters, the same on both sides.
 
     {@ocaml mlx[
       let next ~words ~page () =
@@ -16,7 +16,7 @@ val decode : string -> string
 (** ["k=v&…"]. A pair whose value is [""] is left out, so what nobody has chosen does not stand in the address. *)
 val query : (string * string) list -> string
 
-(** A path with a query, or the path alone if nothing is left of that. *)
+(** Builds a link with query parameters, or the path alone if nothing is left of that. *)
 val with_query : string -> (string * string) list -> string
 
 (** The pairs of a query without its [?]. A name alone has the value [""]. *)

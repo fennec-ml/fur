@@ -19,11 +19,11 @@
 
 (** {1 Signals} *)
 
-(** A value that changes, and those who read it know. What one component knows by itself is one: a counter, an open menu, a draft. What
-    comes from a server by itself is best one, too, and whoever receives it calls {!set}. *)
+(** A value that changes, and whatever has read it follows. It is the local state of a component: a counter, a menu that is open, a draft. Data
+    that arrives by itself, over a socket for instance, goes into one as well: whoever receives it calls {!set}. *)
 type 'a signal
 
-(** [signal v]. A {!set} to something equal is no change. Equal is what [=] says, or for a value with a function in it, the same one;
+(** Local state, which begins with this value: [let count = signal 0 in]. A {!set} to something equal is no change. Equal is what [=] says, or for a value with a function in it, the same one;
     [eq] decides otherwise. *)
 val signal : ?eq:('a -> 'a -> bool) -> 'a -> 'a signal
 
@@ -103,7 +103,7 @@ val target_number : string -> float
 (** ["a"], ["Enter"], ["ArrowDown"]. *)
 val key : unit -> string
 
-(** Whether Ctrl, Cmd or Alt is held: [onKeyDown={if key () = "Enter" && chord () then send ()}]. *)
+(** Whether Ctrl, Cmd or Alt is held, as for a textarea that Ctrl+Enter submits: [onKeyDown={if key () = "Enter" && chord () then send ()}]. *)
 val chord : unit -> bool
 
 (** Keeps the browser from doing what it does by itself: send a form, follow a link, refuse a drop. *)
@@ -116,7 +116,7 @@ val set_drag_data : string -> unit
 (** [""] if it comes from somewhere else, as a file does. *)
 val drag_data : unit -> string
 
-(** What only a browser has. On a server these do nothing, or give [None]. *)
+(** What only a browser has: the focus, scrolling, the clipboard, and its storage, where data survives a reload. On a server these do nothing, or give [None]. *)
 module Browser : sig
   (** Each of these takes a CSS selector, and means the first element that it finds. This one selects what is in a field, too. *)
   val focus : string -> unit
@@ -169,7 +169,7 @@ val class_ : string -> attr
 (** [on "click" f] *)
 val on : string -> (unit -> unit) -> attr
 
-(** For a list whose items come and go. In a loop each has its key, [<li key={fox.id}>], and keeps its elements and its state wherever it
+(** Renders the items of a list: [{each foxes (fun fox -> <li>{fox}</li>)}]. Where they come and go each has a key, [<li key={fox.id}>], and keeps its elements and its state wherever it
     moves. *)
 val each : 'a list -> ('a -> 'b) -> 'b list
 
@@ -196,6 +196,7 @@ val skey : 'a -> string
 
 (** {1 To HTML} *)
 
+(** The HTML of markup, as a string: how a server renders a component, and how a test looks at one. *)
 val to_html : vnode -> string
 
 (** Of a component, for its tests: [to_html_of (Counter.make ~start:3)]. *)
@@ -213,6 +214,8 @@ val to_html_styled : style:(tag:string -> attrs:(string * string) list -> string
 val now : unit -> float
 
 module Time = Time
+
+(** Links with query parameters, and what is in a path. *)
 module Url = Url
 module Json = Json
 
@@ -371,8 +374,8 @@ module Data : sig
   val set_source : (string -> (string -> unit) -> unit) -> unit
 end
 
-(** One value for each render, which on a server is one for each request, and in a browser one for the page that is open. For whatever two
-    visitors must never share.
+(** One value per render, which on a server is one per request, and in a browser one for the page that is open. It is how a library has a singleton
+    that two visitors never share: who is signed in, or a connection.
 
     {[
       let visitor : string Per_render.key = Per_render.key ()
@@ -412,9 +415,10 @@ val param_or : string -> string -> string
 (** The path of this page, as ["/foxes/7"], for the link of a menu that is the current one. *)
 val pathname : unit -> string
 
-(** [query "page"] of [/foxes?page=2] is [Some "2"]. *)
+(** A query parameter of the URL: [query "page"] of [/foxes?page=2] is [Some "2"]. *)
 val query : string -> string option
 
+(** All of them, in their order. *)
 val query_params : unit -> (string * string) list
 
 (** A link within the app: [<a href={p "/tags/%s?page=%d" tag 2}>]. It knows where the app is mounted, and whatever is put in is escaped.
@@ -446,6 +450,8 @@ exception Forbidden of string
 (** What was sent cannot be taken, and why, in the [field] if it has one: a 422. *)
 exception Invalid of { field : string option; reason : string }
 
+(** Pages and their patterns. [fur routes] makes a router of files, where [products/id_.mlx] is the dynamic route [/products/:id], and with it a typed function for each
+    path, so a link to a page that does not exist does not compile. In a page {!param} has the segment, and {!p} makes a link that is checked. *)
 module Router : sig
   type t
   type page = unit -> unit -> vnode
