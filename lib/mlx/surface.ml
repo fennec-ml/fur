@@ -297,7 +297,7 @@ let%fixture reads cases =
 
 let%test "text stands for itself, with keywords, signs and parentheses in it" =
   reads
-    [ ("<h1>Welcome to Fennec</h1>", {|<h1>"Welcome to Fennec"</h1>|});
+    [ ("<h1>Welcome to the den</h1>", {|<h1>"Welcome to the den"</h1>|});
       ("<a>Sign in</a>", {|<a>"Sign in"</a>|});
       ("<p>use fun and match here</p>", {|<p>"use fun and match here"</p>|});
       ("<p>Hi, there: ok! 50% — a & b 🦊</p>", {|<p>"Hi, there: ok! 50% — a & b 🦊"</p>|});
