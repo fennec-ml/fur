@@ -35,8 +35,8 @@ let name = function
   | [] -> "root"
   | segments -> value (String.concat "_" (List.map (function Literal s | Param s | Rest s -> s) segments))
 
-let pages app =
-  let pages = List.filter_map (fun file -> Option.map (fun segments -> { file; segments }) (segments file)) (Files.mlx app) in
+(* in the order in which they are asked, if each has a path of its own *)
+let in_order pages =
   let once what key =
     let seen = Hashtbl.create 16 in
     List.iter
@@ -57,6 +57,8 @@ let pages app =
   once "path" (fun segments -> pattern (List.map (function Param _ -> Param "" | s -> s) segments));
   once "name in Paths" name;
   List.stable_sort (fun a b -> compare (List.map rank a.segments) (List.map rank b.segments)) pages
+
+let pages app = in_order (List.filter_map (fun file -> Option.map (fun segments -> { file; segments }) (segments file)) (Files.mlx app))
 
 let%fixture app files f = Hunt_unit.with_files (List.map (fun file -> (file, "")) files) f
 let%fixture routes files = app files (fun app -> List.map (fun page -> (pattern page.segments, page.file)) (pages app))

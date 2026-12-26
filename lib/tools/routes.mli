@@ -20,11 +20,17 @@ val pattern : segment list -> string
 (** What the page is called in the [Paths] of its app: [products_id]. *)
 val name : segment list -> string
 
+(** What a file or a folder of this name is in an address: [about_us] is [about-us], [id_] a parameter, [rest__] a rest. *)
+val segment : string -> segment
+
 type page = { file : string; segments : segment list }
 
 (** The pages of the app in this folder as they are to be asked: a name before a parameter, and that before a rest.
     It raises [Failure] for two pages of one path, and for a rest that something follows. *)
 val pages : string -> page list
+
+(** The same for pages that somebody else has found. *)
+val in_order : page list -> page list
 
 (** Whether the app is without a bundle of its own, with [let static = true] in its [main.mlx]. *)
 val is_static : string -> bool
