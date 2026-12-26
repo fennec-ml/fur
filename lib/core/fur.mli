@@ -549,7 +549,8 @@ end
 
     What a server says to the next page. It has to tell Fur how, with a [set_provider]. *)
 
-(** The CSRF token of a form in a component, as a hidden field: [<form method="post">{csrf_field ()}…</form>]. It shows the server that the form is one of the app's. *)
+(** The CSRF token of a form as a hidden field. It shows the server that the form is one of the app's. A [<form method="post">] in a [.mlx] has it by
+    itself, so this is for a form that is built in another way. *)
 val csrf_field : unit -> vnode
 
 (** The flash message, what the page before had to say: ["Saved"]. It is there once. *)
@@ -578,6 +579,10 @@ module Csrf : sig
   val set_provider : (unit -> string option) -> unit
 
   val field : unit -> vnode
+
+  (** The children of a form with these attributes, with the field in front if it posts to an address of the app. A form that posts to another place
+      does not get the token, and one that has the field keeps it. It is what a [<form>] in a [.mlx] is made with. *)
+  val within : attr list -> vnode list -> vnode list
 
   (**/**)
 

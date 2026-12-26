@@ -18,6 +18,8 @@ element does not take, does not compile.
 - [data_id] and [aria_label] become [data-id] and [aria-label]. A name that Fur does not know goes into [attrs=[attr "hx-post" "/"]], and so does a list of
   attributes that comes from elsewhere.
 - Text is text. A line break with its indentation is one space between words, and nothing beside an element.
+- A form that posts to an address of the program has the token of its request in it, so nobody has to think of it ({!Fur.Csrf}). One that posts to another
+  place does not give it away.
 - A text in quotes keeps every space, and may have an opening brace or a [<] in it: [<p>"a < b"</p>].
 - Comments are OCaml's, and may stand between elements.
 - [<svg>] and what is drawn in it are elements, too, and their numbers are [int] or [float]: [<rect x={i * 24} width={w} height=12 />].

@@ -276,4 +276,24 @@ let%test "a function called get in the file is not the signal's" =
   ignore get;
   Fur.to_html <p>{!count}</p> = "<p>3</p>"
 
+let%test "a form that posts brings the token of its request, and no other form does" =
+  Data.clear_seed ();
+  Csrf.set_provider (fun () -> Some "tok");
+  let field = {|<input type="hidden" name="_csrf_token" value="tok"/>|} in
+  let how = "post" and asked = ref 0 in
+  let link () = incr asked; "?do=remove" in
+  let forms =
+    [
+      (Fur.to_html <form method="post"><b>a</b></form>, {|<form method="post">|} ^ field ^ "<b>a</b></form>");
+      (Fur.to_html <form method=how action=(link ())></form>, {|<form action="?do=remove" method="post">|} ^ field ^ "</form>");
+      (Fur.to_html <form method="post">{csrf_field ()}</form>, {|<form method="post">|} ^ field ^ "</form>");
+      (Fur.to_html <form method="post" action="https://x.org"></form>, {|<form action="https://x.org" method="post"></form>|});
+      (Fur.to_html <form method="get"></form>, {|<form method="get"></form>|});
+      (Fur.to_html <form></form>, "<form></form>");
+    ]
+  in
+  Csrf.set_provider (fun () -> None);
+  Data.clear_seed ();
+  asked.contents = 1 && List.for_all (fun (made, wanted) -> made = wanted) forms
+
 let () = exit (Hunt_unit.run ())

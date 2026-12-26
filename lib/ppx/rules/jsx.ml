@@ -127,9 +127,17 @@ let element ~loc tag ~key ~labeled ~tail ~children =
     match List.assoc_opt a.label given with None -> others | Some (label, v) -> with_attribute ~loc a label v others
   in
   let attrs = List.fold_right add accepted tail and children = if spec.void then [%expr []] else children in
-  match key with
-  | Some key -> [%expr Fur.h ~key:[%e key] [%e estring ~loc spec.tag] [%e attrs] [%e children]]
-  | None -> [%expr Fur.h [%e estring ~loc spec.tag] [%e attrs] [%e children]]
+  (* a form that posts brings the token by itself. One whose method is written out as another one costs nothing *)
+  let may_post =
+    spec.tag = "form"
+    && match List.assoc_opt "method_" given with
+       | None -> false
+       | Some (_, { pexp_desc = Pexp_constant (Pconst_string (how, _, _)); _ }) -> String.lowercase_ascii how = "post"
+       | Some _ -> true
+  in
+  let key = match key with Some key -> [ (Labelled "key", key) ] | None -> [] in
+  let h attrs children = pexp_apply ~loc [%expr Fur.h] (key @ [ (Nolabel, estring ~loc spec.tag); (Nolabel, attrs); (Nolabel, children) ]) in
+  if may_post then [%expr let __fur_attrs = [%e attrs] in [%e h [%expr __fur_attrs] [%expr Fur.Csrf.within __fur_attrs [%e children]]]] else h attrs children
 
 (* ---- Islands ----
    [<Oracle.island deck=(d) />] is [Fur.Island.render Oracle.island Oracle.{ deck = d }]: the attributes are the record of the
