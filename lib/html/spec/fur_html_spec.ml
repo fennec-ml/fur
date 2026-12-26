@@ -1,15 +1,6 @@
-(* The typed-HTML element table — THE source of truth for the .mlx element surface. The fur ppx
-   reads it to lower JSX straight to [Fur.h] calls (validating every attribute at compile time), and
-   [gen/] renders [Fur_html] — the same typed elements as labeled functions, for hand-written .ml —
-   from it. Add an element or attribute HERE; nothing else is edited by hand.
+(* An element is written with its attributes in this order: [globals], [events], its own, and then those of [attrs]. *)
 
-   Order matters: an element renders its attributes as [globals], then [events], then its own, then
-   the spread tail — byte-identical SSR whichever path built it. *)
-
-(* [Num]: an SVG length or number — an int, a float or a string ("50%"), rendered by [Fur.num].
-   [Bool]: a boolean attribute — present means true ([disabled], [checked]). [Booleanish]: an ENUMERATED
-   true/false attribute, always written out as "true" or "false" ([draggable]: a bare [draggable] means
-   "auto", not true — React spells these the same way). *)
+(* The kinds are explained in the interface. *)
 type kind = Str | Int | Num | Bool | Booleanish | Event
 type attr = { label : string; name : string; kind : kind }
 type element = { tag : string; void : bool; own : attr list }
@@ -172,12 +163,7 @@ let elements = [
   { tag = "meta"; void = true; own = [ { label = "charset"; name = "charset"; kind = Str }; { label = "name"; name = "name"; kind = Str }; { label = "content"; name = "content"; kind = Str }; { label = "property"; name = "property"; kind = Str }; { label = "http_equiv"; name = "http-equiv"; kind = Str }; { label = "media"; name = "media"; kind = Str } ] };
   { tag = "link"; void = true; own = [ { label = "rel"; name = "rel"; kind = Str }; { label = "href"; name = "href"; kind = Str }; { label = "type_"; name = "type"; kind = Str }; { label = "as_"; name = "as"; kind = Str }; { label = "crossorigin"; name = "crossorigin"; kind = Str }; { label = "sizes"; name = "sizes"; kind = Str }; { label = "media"; name = "media"; kind = Str }; { label = "hreflang"; name = "hreflang"; kind = Str }; { label = "integrity"; name = "integrity"; kind = Str }; { label = "referrerpolicy"; name = "referrerpolicy"; kind = Str }; { label = "fetchpriority"; name = "fetchpriority"; kind = Str }; { label = "imagesrcset"; name = "imagesrcset"; kind = Str }; { label = "imagesizes"; name = "imagesizes"; kind = Str }; { label = "blocking"; name = "blocking"; kind = Str }; { label = "disabled"; name = "disabled"; kind = Bool } ] } ]
 
-(* ── SVG ───────────────────────────────────────────────────────────────────────────────────────────
-   The drawing vocabulary of inline SVG — charts, icons, diagrams — written in .mlx like any element:
-   <svg viewBox="0 0 100 20"><rect x=(4) width=(w) height=(12) fill="currentColor" /></svg>. The
-   reconciler creates them in the SVG namespace (and <foreignObject>'s children back in HTML). Multi-word
-   attributes take React's camelCase or the underscore spelling ([strokeWidth] or [stroke_width] →
-   stroke-width); SVG's own camelCase names stay as they are ([viewBox], [gradientUnits]). *)
+(* What is drawn in an <svg>. Attributes of several words are written as React does it, [strokeWidth], or with an underscore. *)
 
 let a label name kind = { label; name; kind }
 let str l = a l l Str

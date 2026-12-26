@@ -1,8 +1,4 @@
-(* The create / hydrate / keyed-diff algorithm, parameterized over a
-   DOM BACKEND. The browser instantiates it with js_of_ocaml; tests instantiate it
-   with an in-memory fake — so the subtlest code (keyed reconciliation, hydration
-   adoption + recovery) is unit-testable in milliseconds, and the algorithm itself is
-   platform-agnostic. *)
+(* From one markup to the next, on a page that is known only through [BACKEND]. A browser has the real one, and the tests one of records. *)
 
 open Reactive
 open Markup
@@ -43,12 +39,8 @@ module type BACKEND = sig
   val is_text : node -> bool
 end
 
-(* Longest-increasing-subsequence mask for keyed reconciliation (the Vue3/Inferno trick). Given
-   [old_idx], where [old_idx.(i)] is the previous position of the i-th new child (or [-1] for a
-   freshly-created child that has no previous position), return a boolean array marking the indices
-   that form a longest increasing run of the kept items' old positions. Those nodes are already in
-   the correct relative order and can stay put; every other node is moved into place. O(n log n).
-   [-1] entries are never part of the sequence (new nodes always need inserting). *)
+(* [old_idx.(i)] is where the i-th child was, or -1 for a new one. True for those that are in order already, as many as possible: they stay, and only the others
+   have to be moved. O(n log n). *)
 let lis_mask (old_idx : int array) : bool array =
   let n = Array.length old_idx in
   let mask = Array.make n false in
@@ -101,10 +93,8 @@ module Make (B : BACKEND) = struct
   let key_of_v = function Elem { key; _ } -> key | Comp (_, { ckey; _ }) -> ckey | _ -> None
   let has_key v = key_of_v v <> None
 
-  (* the namespace new elements are created in: inside an [<svg>] everything is SVG until a
-     [<foreignObject>]. Creation is synchronous and depth-first (a component's first render included),
-     so a dynamic flag carries it down; wherever creation starts from an EXISTING node — a component
-     re-rendering, a replaced child, hydration recovery — the flag is re-read from that DOM parent. *)
+  (* Inside an <svg> elements are SVG's, until a <foreignObject>. Elements are made from the outside to the inside, so this says where we are; whoever begins at a node
+     that is there already asks that node. *)
   let in_svg = ref false
   let under parent f =
     Leaving.with_ref in_svg (B.svg_parent parent) f
@@ -231,11 +221,7 @@ module Make (B : BACKEND) = struct
     | o :: os, [] -> unmount o; B.remove parent (mnode o); positional ~parent os []
     | [], [] -> []
   and keyed ~parent olds news =
-    (* every child gets an identity: its own key, or — for an unkeyed sibling of keyed ones (a static
-       sidebar beside a keyed panel) — its ordinal among the UNKEYED children, so it matches its old self
-       positionally (React's implicit index key). A user key can't collide: the implicit one starts with
-       a NUL. Without this an unkeyed child was re-created on every parent render and its old copy never
-       removed — the DOM grew a duplicate per render. *)
+    (* A child without a key beside some with keys is known by its number among those without. A key of somebody's never begins with a NUL. *)
     let identities key_of l =
       let u = ref 0 in
       List.map (fun x -> match key_of x with Some k -> k | None -> let i = !u in incr u; "\000" ^ string_of_int i) l
@@ -261,10 +247,7 @@ module Make (B : BACKEND) = struct
     (* remove the olds that no longer appear *)
     List.iter2 (fun k m -> if not (is_used k) then begin unmount m; B.remove parent (mnode m) end)
       (identities key_of_m olds) olds;
-    (* place into final order with MINIMAL moves: nodes whose old positions already form an
-       increasing run (the LIS) are in correct relative order and stay put; everything else —
-       fresh nodes and out-of-order kept nodes — is inserted before its right neighbour. Right to
-       left so the reference node [result.(i+1)] is already in its final position. *)
+    (* From right to left, so what each is put before is in its place already. *)
     let stay = lis_mask old_idx in
     for i = n - 1 downto 0 do
       if not (i >= 0 && old_idx.(i) >= 0 && stay.(i)) then begin
@@ -274,12 +257,7 @@ module Make (B : BACKEND) = struct
     done;
     Array.to_list result
 
-  (* hydrate or render under [container]: first run adopts the SSR root, later runs diff.
-     Returns a disposer that stops the root render effect (so it never re-runs on a later
-     signal write) AND unmounts the whole tree — running every component's cleanups + the
-     nested effect disposals. Idempotent. [mount_root] is this with the handle dropped, so
-     its public type is unchanged; an embedder that owns a sub-tree's lifetime calls
-     [mount_root_disposable] and disposes on teardown. *)
+  (* Takes over what is in [container], or fills it. What it gives ends the render and unmounts everything, once. *)
   let mount_root_disposable container (render : unit -> vnode) =
     let mounted = ref None in
     let eff = mk_reaction (fun () ->
@@ -316,10 +294,7 @@ module%fixture Fake = struct
   let set_prop n k v = set_attr n k v
   let get_prop n k = Option.value ~default:"" (get_attr n k)
   let detach c = match c.par with Some p -> p.kids <- List.filter (fun x -> x != c) p.kids; c.par <- None | None -> ()
-  (* test instrumentation: count true MOVES (repositioning a node already under [p]) separately
-     from fresh inserts, so a test can assert keyed reconciliation moves only displaced rows.
-     [already_under p c] uses physical node equality — NOT [c.par == Some p], which would compare
-     freshly-boxed options and never match. *)
+  (* how often a node was moved that was there already, and how often one was put in. [==] on the parent itself: two [Some] of it are never the same *)
   let already_under p c = match c.par with Some par -> par == p | None -> false
   let append p c = (if already_under p c then p.moves <- p.moves + 1); detach c; p.kids <- p.kids @ [ c ]; c.par <- Some p
   let insert_before p c r =
@@ -416,9 +391,6 @@ let%test "no orphans after diff" =
   set model [ 3; 1; 2 ]; set model [ 3; 2 ]; set model [ 3; 2; 4 ];
   List.length (List.hd root.Fake.kids).Fake.kids = 3
 
-(* an UNKEYED sibling of a keyed child (a sidebar beside a keyed room panel) keeps its one mounted
-   self across parent re-renders — it used to be re-created each render with the old copy left in
-   the DOM, growing a duplicate per render — and its setup runs once *)
 let%test "an unkeyed sibling of a keyed child is patched in place, never duplicated" =
   let room = signal "a" and tick = signal 0 in
   let setups = ref 0 in
@@ -436,10 +408,7 @@ let%test "an unkeyed sibling of a keyed child is patched in place, never duplica
   && List.map (fun k -> k.Fake.tag) div.Fake.kids = [ Some "nav"; Some "p"; Some "section" ]
   && texts div = "side,static,b"
 
-(* the STALE-msub regression: a component's re-render can REPLACE its root node (a Text -> Elem
-   shape change goes through reconcile's swap arm); the enclosing mcomp.msub must track that, because
-   the PARENT later locates the comp by [mnode] (= msub). Pre-fix, msub kept the ORIGINAL node, so
-   replacing the comp after a shape-swap targeted detached DOM and corrupted the parent's children. *)
+(* A component whose markup becomes another kind of node has another place on the page, and its parent has to know when it replaces the component later. *)
 let%test "a comp whose root changed shape is still replaceable by its parent (msub tracks re-renders)" =
   let flip = signal false in
   let show = signal true in
@@ -453,8 +422,7 @@ let%test "a comp whose root changed shape is still replaceable by its parent (ms
   match div.Fake.kids with [ only ] -> only.Fake.tag = None && only.Fake.text = "z" | _ -> false
 
 (* a keyed list renderer + a model signal, with a helper that re-renders and reports how many
-   already-attached nodes were repositioned. Pre-fix [keyed] re-appended EVERY child on any update
-   (N moves to shuffle one row); now only displaced nodes move. *)
+   already-attached nodes were repositioned. *)
 let%fixture keyed_move_count initial next =
   let model = signal initial in
   let render () = h "ul" [] (each (get model) (fun i -> h ~key:(string_of_int i) "li" [] [ text (string_of_int i) ])) in
@@ -523,12 +491,7 @@ let%test_unit "attr patched in place" =
   Hunt_unit.check_eq "attr patched in place"
     ~expected:"b" ~got:(Option.value ~default:"" (List.assoc_opt "data-x" (List.hd r2.Fake.kids).Fake.attrs))
 
-(* on_mount OWNER SCOPE (the leak regression): a [watch] started inside on_mount — the documented
-   place to subscribe — must register its disposer on the OWNING component, so it is torn down on
-   that component's unmount, not leaked for the page's life. We mount a comp whose on_mount watches
-   a shared signal, flush mounts, then unmount the root: the signal's subscriber count must return to
-   baseline. Pre-fix, flush_mounts ran the callback under the root cleanups, so the watch's disposer
-   landed on the root and the subscription survived the comp's unmount. *)
+(* what a component begins when it is mounted ends with it *)
 let%test "on_mount watch is scoped to its component and disposes on unmount" =
   let saved_browser = !is_browser in
   is_browser := true;
@@ -566,9 +529,6 @@ let%test "on_mount watch does not accumulate across N mount/unmount cycles" =
   is_browser := saved_browser;
   List.length (Atomic.get s.subs) = base
 
-(* a component that mounts through a RE-RENDER after boot (signed in → the room view replaces the join
-   form) gets its on_mount in that same flush — pre-fix it sat in the queue until the next navigation,
-   so a mount-time heartbeat/subscription/focus silently never happened. *)
 let%test "after boot, a component mounted by a re-render runs its on_mount in that flush" =
   let saved_browser = !is_browser in
   is_browser := true;
@@ -614,9 +574,6 @@ let%test "diamond: two signals into one component, both set in a batch, render o
    emitted it — the adoptee hydrate will be handed *)
 let%fixture drifted_container child = let c = Fake.create_element "root" in Fake.append c child; c
 
-(* a <div> vnode hydrating against an SSR <span> must NOT adopt the span and then patch the wrong
-   node — it creates the div fresh and swaps it in. Pre-fix, hydrate adopted childNodes[i] with no
-   tag check, so the live node would be a <span> wearing div attributes. *)
 let%test "hydrate recovers from element tag drift (div vnode vs span dom)" =
   let container = drifted_container (Fake.create_element "span") in
   let _ = D.mount_root container (fun () -> h "div" [ attr "id" "x" ] [ text "hi" ]) in

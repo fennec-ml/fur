@@ -21,10 +21,7 @@ let%test "on_key / Browser.focus are inert on the server: no shortcut ever fires
   on_key (fun _ -> fired := true);
   not !fired
 
-(* ---- ambient current event ----
-   Handlers stay [unit -> unit]; these accessors read the event being dispatched via
-   the linked Platform (browser reads the live js_of_ocaml event; native returns safe
-   defaults). During SSR no handler runs, so event code can't touch the server render. *)
+(* A handler takes nothing; these ask the platform for the event that it is called for. On a server there is none, and they give what is harmless. *)
 let target_value = Platform.event_value      (* an input/textarea/select's current value *)
 let target_checked = Platform.event_checked  (* a checkbox/radio's checked state *)
 let key = Platform.event_key                  (* a keyboard event's key, e.g. "Enter" *)

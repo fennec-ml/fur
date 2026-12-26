@@ -1,10 +1,5 @@
-(* Partial hydration for server-rendered pages. A page of a STATIC app (its document
-   loads no app bundle) is plain HTML; only the islands on it hydrate — each on its own, from its own
-   props. An island is a component that declares itself ([let island = Island.v __FILE__ codec view]);
-   a page embeds it as [<Oracle.island deck=(d) />] (the ppx lowers that to [Island.render]). The server emits a <fur-island> marker carrying the
-   name + the props JSON (as the props' own {!Json.t} writes it) around
-   the SSR'd view, and notes that this render used an island; the islands bundle (generated from
-   every island in components) hydrates each marker in place. A page with no island ships no JS. *)
+(* An island is a component that lives on a page which is only HTML otherwise. The server puts <fur-island> around it, with its name and its props as JSON, and the
+   program of the islands wakes each of them from that. *)
 
 open Markup
 module Platform = Fur_platform

@@ -1,42 +1,15 @@
-(* Server render driver. Dispatches a request to a mounted app (longest base wins,
-   strips the base), runs its data fetches between render passes, then assembles the
-   app's chosen document. Generic over the generated [mount list].
-
-   Per-request isolation: the Data context (seed + source), the Head tag registry, AND the active Router
-   are ALL per-request — [handler] wraps each render in [Fur.Data.with_context] and
-   activate a per-request CLONE of the app router (its own path signal), so concurrent renders across
-   fibers AND domains never share or leak title/meta, data seeds, or the active route. *)
+(* Finds the app of a path, renders until nothing new is asked for, and puts its document around. *)
 
 (* [target] is the request path, maybe with [?query] (a server hands the renderer both): mounts match the
    path alone; the router gets the whole target, so [Fur.query] works during SSR *)
 let dispatch mounts target = Fur.Mount.of_path mounts (match String.index_opt target '?' with Some i -> String.sub target 0 i | None -> target)
 
-(* The render — no Eio I/O (the [?source] fetcher is in-process). This is the shape
-   a server consumes directly (path -> page option): [None] when no mount claims the path (fall
-   through to the server's own 404), else the page, which is rendered when it is asked for: 200 for a
-   matched one, 404 when the path fell to the app's not_found page (rest__.mlx). It STILL wraps in [Fur.Data.with_context]:
-   a pure render does not yield, but it DOES run in parallel across domains on the real server, so the
-   per-request globals it touches (Data seed + Head registry) must be fiber-local or two concurrent
-   renders would race on — and leak — them. (Router active/current is set fresh below each call.)
-
-   [?source] turns on server-side data: an in-process (path -> string option) fetcher
-   run between render passes (synchronously — the source is in-process). Each pass renders,
-   collects the data keys the tree asked for, fetches + seeds them, and re-renders until the
-   tree stops asking (or 16 passes): the pass that asks for nothing new IS the page, so a page
-   with no data renders exactly once. The seed is embedded for fast-render on the client.
-
-   A request may want one value of the page and not the page ({!Fur.Data.asked}): the browser asks so for the data
-   of a component again. The page is rendered all the same, for it may say no: that value is all that is answered.
-
-   [?styles] is inlined into the document <style> (the extracted, scoped [%%style] of the
-   app's components). Asset URLs (js/css <link>/<script>) stay the document template's
-   concern. *)
+(* Each render has a context of its own, since others run at the same time on other cores and fibers. After 16 rounds a page is as it is: something in it asks for
+   another address each time. *)
 let handler ?(styles = "") ?(head_extra = "") ?source ~(mounts : Fur.Mount.t list) (request : string) =
   let address, wanted = Fur.Data.asked request in
-  (* [instead_of]: a page that raises [Missing] (its record isn't there, or isn't there for this caller) is answered by
-     the app's own not-found page, rendered in its place — a real 404, never a 500. It is a render of its own: what the
-     first one had fetched is not for whoever gets this one. Only what Fur itself had put into the seeds comes along, as
-     the message that a session gives out once. *)
+  (* A page that raises [Missing] is answered by the app's own page for that, in a render of its own: what the first had fetched is not for whoever gets this one. Only
+     what Fur itself had put into the seed comes along, as the message that a session gives out once. *)
   let rec page ?instead_of (m : Fur.Mount.t) =
     (* per-request isolation: each render gets its own fiber-local seed table + Head registry + a clone
        of the app router (its own path signal), so parallel renders across domains never share or leak

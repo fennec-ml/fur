@@ -1,17 +1,12 @@
 open Reactive
 open Markup
 
-(* Setup runs once, and the props stay current.
-   A parent's render re-runs and re-describes its children ([<Lane cards=(…)/>] → a fresh [Comp]
-   whose setup thunk is [fun () -> Lane.make ~cards:… ()]). A KEPT child instance (same cid + key)
-   must not re-run its setup (its signals, subscriptions and timers live there), yet it must see the
-   new props — the React/Vue expectation. The fur ppx makes a component [make] with props call
-   {!props} first: the props live in a per-instance cell; the render (and every function the setup
-   defines) reads them from it. When the reconciler keeps an instance it re-evaluates the new
-   [Comp]'s setup thunk in FEED mode: the arguments are evaluated (in the parent's render, which
-   tracks them — the parent owns its prop expressions) and {!props} hands them to the kept instance's
-   cell instead of running a second setup. [eq] (ppx-generated: field-wise [==]) skips a re-render
-   when nothing the parent passed changed physically. *)
+(* The setup runs once, and the props stay current.
+
+   A parent that renders again has a new description of its child, and with it new props. The child stays, with its signals and timers, so its setup must not run
+   again. The props lie in a cell of the child, which its markup and its handlers read. To fill it, the reconciler runs the new setup in FEED mode: its arguments are
+   evaluated, {!props} puts them into the cell that is there, and the setup ends before it has begun. [eq] compares field by field with [==]: if a parent has
+   nothing new, the child does not render. *)
 let feeding : (Obj.t -> unit) option ref = ref None        (* reconcile → props: deliver, don't set up *)
 let feed_slot : (Obj.t -> unit) option ref option ref = ref None   (* instantiate ← props: the cell's setter *)
 

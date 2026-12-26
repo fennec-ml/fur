@@ -1,13 +1,5 @@
-(* An app is mounted at a BASE prefix (""/"/admin"/"/shop"). It declares routes
-   RELATIVE to that base ("/products/:id"), so it's location-transparent: the same
-   app works at any base. The base is injected once, never baked into patterns.
-
-   - Server: the dispatcher strips the base, sets [current] to the relative path,
-     renders the outlet. (One mount table; longest base prefix wins.)
-   - Client: [set_path] relativizes window.location; the outlet re-renders on the
-     [current] signal; [navigate]/click-interception pushState within scope.
-   - [href]/[build] do REVERSE routing (named route + params -> URL), so links are
-     derived from the route table, not fragile hardcoded strings. *)
+(* An app has a base, and routes below it, so it works wherever it is mounted. [current] is the path below the base: the server sets it for a render, the browser when
+   somebody follows a link, and the outlet reads it. *)
 
 open Reactive
 open Markup
@@ -29,11 +21,8 @@ let make ?(base = "") ?not_found () =
   { base; routes = []; not_found; current = signal "/"; cur_params = []; search = signal [];
     last_not_found = false }
 
-(* the ACTIVE app for THIS render — lets pages/components reach the router (for p, param, href) without
-   importing it, so there's no instance/registration cycle. PER-REQUEST: stored in the fiber-local
-   render context (the browser keeps the single global, one document), so concurrent server renders
-   never fight over it. The server activates a per-request CLONE (see [clone_for_render]) so the path
-   signal is per-request too. The Obj cast is sound + contained here (only Router stores/reads "router"). *)
+(* The app of this render, so that a page need not name it. A server gives each render a copy of the router with its own path. The [Obj] is safe: only this module has
+   the slot. *)
 let activate (t : t) = Platform.slot_set "router" (Obj.repr t)
 
 let current () : t =
@@ -46,10 +35,7 @@ let current () : t =
 let clone_for_render (t : t) : t =
   { t with current = signal "/"; cur_params = []; search = signal []; last_not_found = false }
 
-(* did the LAST outlet render fall through to the not_found route (no pattern matched the current
-   path)? The SSR driver reads this after rendering to choose the HTTP status (404 vs 200). Per-request
-   on the server (each render uses a [clone_for_render] with its own flag), so concurrent requests
-   never share it; the browser keeps the single global, one document. *)
+(* whether no route had the path: then the server answers with a 404 *)
 let rendered_not_found (t : t) : bool = t.last_not_found
 
 (* the path whose page raised {!Missing} rides in the render's seed: the SSR retry renders the
@@ -58,10 +44,7 @@ let rendered_not_found (t : t) : bool = t.last_not_found
 let missing_key = "__fur_missing"
 let render_missing (t : t) = Data.put_seed missing_key (peek t.current)
 let is_missing rel = Data.seed missing_key = Some rel
-(* let a MATCHED page declare itself a miss (e.g. /post/:slug where the slug has no article), so the SSR
-   driver returns a real 404 instead of a soft-200. Sets the active router's flag; the outlet re-sets it
-   false on each render pass when the route matches, so a page must call this on every render where the
-   record is absent (the natural shape: it renders its not-found view AND calls this in the same branch). *)
+(* A page says that what it should show does not exist. The outlet forgets it with the next render, so it has to be said in each. *)
 let mark_not_found () = (current ()).last_not_found <- true
 
 let page ?name pattern p t =
@@ -217,12 +200,7 @@ let rec print ~hole b (made : (unit, string) CamlinternalFormat.acc) =
   | Acc_formatting_gen (before, _) | Acc_flush before -> add before ""
   | Acc_invalid_arg (_, why) -> invalid_arg why
 
-(* Typed, base-aware path building — the Phoenix [~p"/users/#{id}"] flavour, but
-   leaning on OCaml's already-typed format strings (the %d/%s IS the type).
-   [path] is for IN-APP links: typesafe holes, the base is auto-prefixed, and the
-   built path is dev-checked against the route table (a typo fails fast — "knows
-   its allowed paths"). [ext] is the OUTER-REACH escape hatch: a raw url with no
-   base and no check, for linking to other apps / external sites. *)
+(* The type of the format is the type of what goes into the path. While developing, a path that no route has raises. *)
 let path t (CamlinternalFormatBasics.Format (fmt, _) : ('a, unit, string) format) : 'a =
   let link made =
     let written hole =
@@ -260,12 +238,7 @@ let%test_unit "ext raw" =
   Hunt_unit.check_eq "ext raw"
     ~expected:"/admin/3" ~got:(ext "/admin/%d" 3)
 
-(* navigation: push history via the linked platform, sync the path, run mounts.
-   [sync_path] is the popstate path (already navigated; no push). No runtime hook.
-   The path-set is wrapped in [flush_sync] so the outlet re-renders SYNCHRONOUSLY and the new
-   page's components mount (queuing their [on_mount]s) BEFORE [flush_mounts] runs them — under
-   the batched scheduler a bare [set] would defer the re-render to a microtask, leaving the new
-   mounts unflushed. *)
+(* All at once, so the components of the new page are there when what they asked for at their mount runs. *)
 let sync_path abs = flush_sync (fun () -> set_path (current ()) abs); flush_mounts ()
 (* in the browser, a path this app has no page for (a server form, another app, a real 404) is a full
    page load — the same rule a clicked link follows *)

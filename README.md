@@ -4,7 +4,7 @@
 browser brings the very same ones to life.
 
 - **One language, one source.** Pages, their data and what a click does are OCaml, on both sides. A field that you rename on the server is a type error in the button.
-- **Fast to see.** The server sends finished HTML, a feed of 200 posts in 70 µs on one core. The browser keeps every element of it and only starts to listen.
+- **Fast to see.** The server sends finished HTML, a feed of 200 posts in 60 µs on one core. The browser keeps every element of it and only starts to listen.
 - **Small to load.** A first page takes 25 KB of JavaScript, compressed. A page that is only to be read takes none, and an island on it brings life to just that part.
 - **Checked markup.** `<a herf="/">` does not compile, and neither does a link to a page that does not exist.
 - **Nothing to set up.** No npm, no bundler, no configuration: dune builds all of it.
@@ -167,9 +167,9 @@ On one core of an Apple M5, from components to HTML:
 
 | | HTML | time |
 |---|--:|--:|
-| A feed of 200 posts | 24 KB | 70 µs |
-| A table of 1000 rows | 117 KB | 570 µs |
-| A long article | 178 KB | 35 µs |
+| A feed of 200 posts | 24 KB | 61 µs |
+| A table of 1000 rows | 117 KB | 500 µs |
+| A long article | 178 KB | 31 µs |
 
 `dune exec --release --workspace release.workspace bench/speed.exe` measures yours. The command that reads `.mlx` starts in milliseconds, so an edit is on the page before you have looked up.
 

@@ -3,12 +3,8 @@
 
 module Platform = Fur_platform
 
-(* A reaction carries scheduler bookkeeping beyond its [run]/[deps]:
-   - [dirty]: already enqueued for the next flush (dedup — a diamond marks it once);
-   - [alive]: cleared by [dispose] so a queued-then-disposed reaction is skipped, not run;
-   - [epoch]/[runs]: a per-flush execution counter that bounds re-entrancy — a self-writing
-     effect re-marks itself but can only re-run [reentry_cap] times within one flush, so it
-     terminates instead of stack-overflowing or spinning forever. *)
+(* [dirty]: it is in the queue already. [alive]: nobody has disposed of it since it was put there. [epoch] and [runs] count how often it ran in this flush, so an
+   effect that sets what it reads ends after [reentry_cap] rounds. *)
 type reaction =
   { run : unit -> unit; mutable deps : psig list;
     mutable dirty : bool; mutable alive : bool; mutable epoch : int; mutable runs : int }
@@ -18,11 +14,7 @@ type reaction =
 and 'a signal = { mutable v : 'a; subs : reaction list Atomic.t; eq : 'a -> 'a -> bool }
 and psig = P : 'a signal -> psig
 
-(* The reactive runtime's mutable state — the running reaction, the flush queue and its flags, the
-   cleanup scope, the mount queue — lives PER DOMAIN. The browser has one domain, so it is the old
-   single global; the native server renders on every core at once, and a process-wide [current] /
-   [pending] let one domain's render subscribe to another's reaction and corrupt a shared Queue.
-   [Platform.mine] is one array read there, and each entry point fetches the record once. *)
+(* One for each core, since a server renders on all of them. {!Platform.mine} is one read of an array, and each function does it once. *)
 type rt = {
   current : reaction option ref;
   pending : reaction Queue.t;
@@ -46,11 +38,7 @@ let mk_reaction run = { run; deps = []; dirty = false; alive = true; epoch = 0; 
    here (above the scheduler) because the flush-timing decision reads it. *)
 let is_browser = ref false
 
-(* [eq] decides whether a [set] is a real change (and thus notifies). Defaults to structural equality —
-   and, for a value structural equality can't compare (one holding a closure, a JS object: [=] raises),
-   to physical equality, so a signal or memo of such a value is simply "changed when it is a new one"
-   instead of an uncaught [compare: functional value] that takes the page down. Pass
-   ~eq:(fun _ _ -> false) to always notify, or a custom one. *)
+(* What cannot be compared, a function or an object of JavaScript, counts as changed when it is another one. *)
 let same a b = try a = b with Invalid_argument _ -> a == b
 let signal ?(eq = same) v = { v; subs = Atomic.make []; eq }
 let rec subscribe s e =
@@ -76,18 +64,8 @@ let run_effect e =
   e.deps <- [];
   Leaving.with_ref (rt ()).current (Some e) e.run
 
-(* ──── batched effect scheduler ────
-   A [set] writes the value SYNCHRONOUSLY (so [get] right after [set] sees the new value), then
-   marks each subscriber dirty into a dedup'd FIFO and requests ONE flush — it never re-runs an
-   effect inline. So N writes in one turn collapse to a single render pass, and a diamond (two
-   signals feeding one effect) re-runs that effect once.
-
-   FLUSH TIMING: inside an open [batch]/[flush_sync] the flush is deferred to the outermost close.
-   Otherwise, on the browser it is a microtask (one per turn, via [Platform.schedule]) so a whole
-   event handler's writes coalesce; on native (SSR / tests) it runs immediately — keeping the
-   long-standing synchronous-after-[set] behavior the unit tests and the one-shot SSR render rely
-   on. [Platform.schedule] is itself synchronous on native, so even a test that flips [is_browser]
-   stays deterministic. *)
+(* [set] writes at once and only puts what depends on it into the queue. One flush runs that, each once, however many signals changed and by however many ways it
+   depends on them. Within a [batch] the flush comes at the end of the outermost one; otherwise in a browser after the handler, and on a server at once. *)
 let reentry_cap = 100             (* max re-runs of one reaction within a single flush *)
 
 let mark e =
@@ -133,11 +111,7 @@ let request_flush () =
 let set s v = if not (s.eq v s.v) then (s.v <- v; List.iter mark (Atomic.get s.subs); request_flush ())
 let update s f = set s (f (peek s))
 
-(* Run [f] with writes batched: every [set] inside defers its flush to the outermost close,
-   so a transaction of N writes renders once. The flush at close is SYNCHRONOUS (React
-   flushSync-style) — when [f] returns, every dependent effect has already re-run and the DOM
-   reflects the final state. Nestable (depth-counted). [batch] is the alias for grouping
-   without the synchronous-flush emphasis; both share one body. *)
+(* When the outermost one ends, everything that depends on what was set has run, and the page shows it. *)
 let flush_sync f =
   let batch_depth = (rt ()).batch_depth in
   incr batch_depth;
@@ -157,19 +131,9 @@ let dispose e =  (* unmount: unsubscribe from everything so it never re-runs *)
   List.iter (fun (P s) -> unsubscribe s e) e.deps;
   e.deps <- []
 
-(* Effect scope: cleanups registered during a component's setup/first render are
-   tied to THAT instance and run on its unmount. The DOM runtime points
-   [current_cleanups] at the mounting instance's accumulator (save/restore per
-   instance, so nested children scope correctly). Used by Head.use to remove its
-   head contribution on unmount, by subscriptions, etc. A no-op container on the
-   server (SSR never unmounts). *)
-(* On the server nothing unmounts, so a cleanup registered outside any mounted instance (every one an
-   SSR render registers: a [watch]/[memo] disposer, a [Head.use] removal, a timer's cancel) used to pile
-   up in the root scope for the life of the process — with everything its closure holds, and its
-   reaction still subscribed to whatever long-lived signal it read. ~28 KB per request on Cosmolytic,
-   1.6 GB in 8 s of one page. So the server files it in the RENDER's scope — fiber-local, like the
-   request's seed table — which {!Data.with_context} runs once the page (head included) is
-   serialized. A render outside any context (a one-shot [to_html]) keeps the old root scope. *)
+(* What ends with a component is registered here while its setup runs. The reconciler points this at the component that is being made. *)
+(* On a server nothing is unmounted, so it ends with the render. Otherwise each request would leave behind what its components had begun, with everything that
+   holds, for as long as a signal lives that it reads. *)
 let render_scope_slot = "fur:render-scope"
 let on_cleanup f =
   let { current_cleanups; root_cleanups; _ } = rt () in
@@ -180,26 +144,11 @@ let on_cleanup f =
     | None -> r := f :: !r
   else r := f :: !r
 
-(* on_mount: a browser-only side effect (à la Vue's onMounted / React useEffect[]).
-   Registered during setup, run once AFTER the initial client render adopts the SSR
-   DOM. A no-op on the server, so SSR never executes browser-only handlers.
-
-   OWNER SCOPE: each queued callback captures the cleanups ref of the component that
-   registered it (= [!current_cleanups] at registration, which [instantiate] has
-   pointed at the owning instance). [flush_mounts] rebinds [current_cleanups] to that
-   ref while running the callback, so a [watch]/subscription started inside on_mount —
-   the documented place to subscribe — registers its disposer on the OWNING component
-   and is torn down on its unmount. Without the pairing the disposer would land on
-   whatever scope happened to be current at flush time (the root) and leak for the
-   page's life; over list/row churn that is unbounded. *)
+(* What is to run when the page is there. Each callback keeps the scope of the component that registered it, so what it begins ends with that component. *)
 let on_mount f =
   if !is_browser then (let { mount_queue; current_cleanups; _ } = rt () in mount_queue := (!current_cleanups, f) :: !mount_queue)
-(* AFTER BOOT, EVERY MOUNT: the boot (hydration, a navigation) calls [flush_mounts] itself, once the
-   page's DOM is adopted. From then on a component can also mount through a plain re-render — the
-   signed-in view replacing a sign-in form — and its on_mount must run then, like React's
-   useEffect/Vue's onMounted, not at some later navigation. So the first explicit flush arms the
-   scheduler, which then runs queued mounts at the end of each flush, once the DOM is patched. Before
-   boot nothing changes: hydration's mounts still wait for the explicit call. *)
+(* Whoever boots a page or changes to another calls [flush_mounts] when the page is there. From then on components also come with a render, so each flush ends with
+   the mounts that it brought. *)
 let mounts_armed = ref false
 let flush_mounts () =
   mounts_armed := true;
@@ -300,19 +249,8 @@ let%test "flush_sync forces a synchronous flush" =
   flush_sync (fun () -> set s 42);
   !mirror = 42
 
-(* ──── memo: a cached, derived signal ────
-   A memo is a plain {!signal} whose value tracks a pure computation [f] over other signals.
-   Because it returns a [signal], reads go through the ordinary {!get}/{!peek} — there is no
-   custom getter — so the value must already be fresh when read; the memo refreshes eagerly within
-   the effect flush, but each refresh costs at most one [f] per flush.
-
-   One internal tracker reaction runs [f] under dependency tracking and pushes the result into the
-   value signal [out] with the [eq] short-circuit (so downstream readers re-run only on a real
-   change). A dependency change enqueues the tracker; the flush runs it ONCE — deduped by the
-   reaction's dirty bit, so a diamond of deps recomputes [f] once — and BEFORE any dependent reader
-   that was enqueued after it (glitch-free). Reading the memo many times between changes is free: a
-   bare [get out], no recomputation. The tracker is seeded once at construction and, like {!watch},
-   auto-disposed on the owning component's unmount. *)
+(* A memo is a signal that a reaction keeps up to date. It runs [f] once for each flush in which something it reads changed, before whoever reads the memo, since
+   those come into the queue only when its value is another one. *)
 let memo (type a) ?(eq = (same : a -> a -> bool)) (f : unit -> a) : a signal =
   let out : a signal = { v = Obj.magic (); subs = Atomic.make []; eq } in
   let seeded = ref false in

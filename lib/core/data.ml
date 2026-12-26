@@ -1,27 +1,12 @@
 (* What a page loads, on both sides.
 
-   A resource is a SIGNAL of state — never awaited mid-render. The component reads
-   it reactively (with a fallback while loading), and the async result's only job is
-   to [set] the signal. That single idea dissolves the Eio<->Promise mismatch: each
-   platform resolves into a [set], nothing blocks the render.
-
-   The same keyed table serves SSR-embed and client-seed (Meteor fast-render):
-   - SERVER: the driver fills [seed] (= the request's data context) by actually
-     running fetches in Eio fibers, then serializes it into the page.
-   - CLIENT: [seed] is loaded from window.__FUR_DATA__. A resource whose key is
-     present resolves SYNCHRONOUSLY (no fetch, no loading flash, hydration matches),
-     and the entry is consumed so later/dynamic fetches hit the network for real.
-
-   The [source] hook is the only platform split (the SOURCE functor, as a ref): on
-   the server it forks an Eio fiber; on the client it does a real fetch. *)
+   A value that is fetched is a signal, and nobody waits for it: the component shows its fallback until the signal is set. The server renders, fetches what was asked
+   for, and renders again; what it had goes into the page as the seed, where the browser finds it before it asks anybody. *)
 
 open Reactive
 module Platform = Fur_platform
 
-(* a resource is Loading until its json arrives, then Ready. There is deliberately no Failed
-   state YET: the platform source callback only delivers success, so a failed fetch keeps the
-   resource Loading and readers keep serving [fallback] — degrade, never crash. Surfacing fetch
-   errors means widening the public [set_source] contract; do that as a feature, not here. *)
+(* What cannot be had stays [Loading], and the page goes on showing the fallback. *)
 type 'a state = Loading | Ready of 'a
 type 'a t = { st : 'a state signal; key : string; decode : string -> 'a; fallback : 'a }
 
@@ -30,10 +15,7 @@ type 'a t = { st : 'a state signal; key : string; decode : string -> 'a; fallbac
 (* IMPORTANT: per-request state — [seed] AND [source] below are the request's data
    context + fetch strategy; both must be fiber-local on the concurrent server (two
    requests fetching different data would otherwise share one table). *)
-(* The per-request seed table + fetch source live in the platform: FIBER-LOCAL on the concurrent
-   native server (so simultaneous SSR requests never share a table), a single global on the browser
-   / outside an Eio run. [with_context] establishes a fresh per-request context (the SSR driver
-   wraps each concurrent render in it). This keeps the resource/value/refetch API identical. *)
+(* The seed and the source belong to one render, and in the browser to the page. *)
 module Table = Platform.Table
 
 let seed key = Table.find (Platform.seed_table ()) key
@@ -61,9 +43,6 @@ let%test "Per_render: each render has its own value — one request never sees a
   let b = with_context (fun () -> Per_render.get k) in
   a = 2 && b = None
 
-(* the per-request leak: a server render's [watch]/[memo] used to file its disposer in the process-wide
-   root scope, where nothing ever ran it — so a long-lived signal it read kept one more subscriber, and
-   the process one more closure, per request, forever *)
 let%test "a server render's cleanups run when its context ends: a long-lived signal keeps no subscriber from it" =
   let global = Reactive.signal 1 in
   let cleaned = ref 0 in
@@ -127,11 +106,9 @@ let string key ?(fallback = "") ?(client_only = false) () =
 let model (json : 'a Json.t) key ?(client_only = false) ~fallback () =
   resource ~key ~client_only ~fallback ~decode:(fun text -> Result.value (json.read text) ~default:fallback) ()
 
-(* ---- the data of a component, whose fetcher stands beside it ----
-   The server runs the fetcher between two passes of a render, and what it gives goes into the page. To have it anew the browser asks
-   the page that is open, by the page's own address, and says in the query which value it wants. So whoever guards the page guards its
-   data, and the fetcher knows the visitor and the props of that page. The fetchers belong to the render: nobody else gets at them, and
-   they are gone with it. *)
+(* The data of a component, whose fetcher stands beside it. The browser asks for it anew by the address of the page that is open, and says in the query which
+   value it wants. So whoever guards the page guards its data, and the fetcher knows the visitor and the props of that page. The fetchers belong to the render:
+   nobody else gets at them, and they are gone with it. *)
 module Server_only = struct
   (* there is no JSON of it, so it cannot get into a page; and the ppx leaves it out of the browser's copy *)
   type 'a t = Fetch of (unit -> 'a)

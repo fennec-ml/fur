@@ -1,17 +1,7 @@
-(* PROOF that the unified component shape — render = the TRAILING expression of the body, the
-   `fun () ->` emitted by the ppx — preserves the SSR-once / render-many reactive semantics
-   EXACTLY. Getting the setup-vs-render boundary wrong is a SILENT reactivity bug, so this is
-   exhaustive and checks OBSERVABLE behaviour (rendered DOM, run counts, signal identity), not
-   pretty-printed source.
+(* The shape that the ppx gives a component, seen from what it does: how often setup and markup run, and what the page shows. A border at the wrong place is no error of
+   types. *)
 
-   Every component module below is written in the UNIFIED shape (NO manual `fun () ->`): setup
-   bindings above, the render JSX as the trailing expression. The ppx wraps that trailing
-   expression as the render thunk; these tests fail unless it lands the boundary correctly.
-
-   Driven over a tiny in-memory DOM backend through {!Fur.Reconcile} (the SAME shape fur.ml's
-   own reconciler tests use) so we can mount, force re-renders via signal writes, and unmount. *)
-
-(* ---- a minimal test DOM backend (mirrors fur.ml's internal Fake) ---- *)
+(* a minimal test DOM backend (mirrors fur.ml's internal Fake) *)
 module Fake = struct
   type node = { mutable text : string; mutable attrs : (string * string) list;
                 mutable kids : node list; mutable par : node option; tag : string option }
@@ -54,14 +44,7 @@ let rec first_text (n : Fake.node) =
   else List.fold_left (fun acc k -> match acc with Some _ -> acc | None -> first_text k) None n.Fake.kids
 let text_of n = Option.value ~default:"<none>" (first_text n)
 
-(* =====================================================================================
-   1. SETUP RUNS ONCE; RENDER RE-RUNS AND STAYS REACTIVE.
-      The setup body increments a module counter and creates a signal (exposed so the driver
-      can force re-renders from outside); mounting once + forcing MANY re-renders must run setup
-      EXACTLY ONCE while the render thunk re-runs every time and reflects the latest value. If
-      the ppx had put the setup `incr`/`signal` inside the render thunk, the count would climb
-      and a fresh signal would be made every render.
-   ===================================================================================== *)
+(* The setup runs once, and the markup again and again. *)
 let setup_runs = ref 0
 let render_runs = ref 0
 let probe_tick : int signal option ref = ref None
@@ -100,12 +83,7 @@ let%test "setup-created signal identity is stable across re-renders" =
   let s2 = match probe_tick.contents with Some s -> s | None -> assert false in
   s1 == s2 && setup_runs.contents = 1     (* the same physical signal — setup never re-ran *)
 
-(* =====================================================================================
-   2. UNIFIED == EXPLICIT. The unified shape must be behaviourally identical to the explicit
-      `fun () ->` shape with the same setup + render — proven on the SSR path (same HTML) AND
-      reactively (same DOM after a write). `Unified.make` omits the thunk; `Explicit.make`
-      writes it; both have a `let n = signal …` setup and read it in the markup.
-   ===================================================================================== *)
+(* A [make] that ends in its markup is the same as one that ends in a function that gives it. *)
 let seen_unified : int signal option ref = ref None
 let seen_explicit : int signal option ref = ref None
 
@@ -137,12 +115,7 @@ let%test "unified and explicit are reactive identically (same DOM after a write)
   && (flush_sync (fun () -> set nu 99); flush_sync (fun () -> set ne 99);
       text_of ru = "x:99" && text_of ru = text_of re)   (* identical after a write *)
 
-(* =====================================================================================
-   3. PER-INSTANCE ISOLATION. Two <Counter/> instances must have INDEPENDENT state — the
-      unified shape must NOT have hoisted `let count = signal …` to module scope. Each
-      instance's setup pushes its OWN freshly-created signal; we bump instance 0's signal and
-      assert ONLY instance 0's DOM changes.
-   ===================================================================================== *)
+(* PER-INSTANCE ISOLATION. Two <Counter/> instances must have INDEPENDENT state — the unified shape must NOT have hoisted `let count = signal …` to module scope. Each instance's setup pushes its OWN freshly-created signal; we bump instance 0's signal and assert ONLY instance 0's DOM changes. *)
 let instances : int signal list ref = ref []
 
 module Counter = struct
@@ -189,13 +162,7 @@ let%test "a match/if as the trailing render is wrapped and re-runs reactively" =
   && (flush_sync (fun () -> set shown true); text_of root = "shown")
   && (flush_sync (fun () -> set shown false); text_of root = "hidden")
 
-(* =====================================================================================
-   5. on_mount IN SETUP fires ONCE and DISPOSES on unmount (composes with the owner-scope fix —
-      the watch a component starts in on_mount is torn down on ITS unmount, no leak). Written
-      unified: `on_mount (…)` is a setup statement, the JSX is the trailing render. Across N
-      mount/unmount cycles the steady state must not grow: after disposing every cycle, a write
-      re-runs NONE of the watches.
-   ===================================================================================== *)
+(* on_mount IN SETUP fires ONCE and DISPOSES on unmount (composes with the owner-scope fix — the watch a component starts in on_mount is torn down on ITS unmount, no leak). Written unified: `on_mount (…)` is a setup statement, the JSX is the trailing render. Across N mount/unmount cycles the steady state must not grow: after disposing every cycle, a write re-runs NONE of the watches. *)
 let mounts = ref 0
 let watch_runs = ref 0
 let watched = signal 0
@@ -225,12 +192,7 @@ let%test "on_mount in setup fires once per mount and its watch disposes on unmou
   Fur.is_browser.contents <- saved;
   mounts.contents = 10 && leaked = 0
 
-(* =====================================================================================
-   LIVE PROPS. A parent re-renders and re-describes a KEPT child with new props: the child's
-   setup must NOT re-run (its state survives), yet its render AND the functions its setup
-   defined must see the new props. Shadowing stays lexical: a setup binding or a function
-   parameter named like a prop keeps its own meaning.
-   ===================================================================================== *)
+(* LIVE PROPS. A parent re-renders and re-describes a KEPT child with new props: the child's setup must NOT re-run (its state survives), yet its render AND the functions its setup defined must see the new props. Shadowing stays lexical: a setup binding or a function parameter named like a prop keeps its own meaning. *)
 let lane_setups = ref 0
 let lane_clicked : (unit -> unit) option ref = ref None
 let lane_seen = ref ""
@@ -314,10 +276,7 @@ let%test "props physically unchanged by a parent re-render skip the child's re-r
   flush_sync (fun () -> set other 2);
   text_of root = "2" && unchanged_renders.contents = 1
 
-(* =====================================================================================
-   ONE `()` TOO MANY, AND A RENDER WRITTEN OUT. `make () () = …` and `make () = fun () -> …` are one tree to the ppx, and mean
-   two things: the first is a component as with one `()`, the second is a render, all of it, whose lets follow their signals.
-   ===================================================================================== *)
+(* ONE `()` TOO MANY, AND A RENDER WRITTEN OUT. `make () () = …` and `make () = fun () -> …` are one tree to the ppx, and mean two things: the first is a component as with one `()`, the second is a render, all of it, whose lets follow their signals. *)
 let doubled : int signal list ref = ref []
 
 module Doubled = struct

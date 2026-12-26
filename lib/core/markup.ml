@@ -79,11 +79,9 @@ let num (x : 'a) : string =
   else if Obj.tag r = Obj.double_tag then number_text (Obj.magic x)
   else invalid_arg "Fur.num: an SVG number is an int, a float or a string"
 
-(* ---- What stands between braces: {expr} ----
-   A child is an int, a float, a string, a vnode or a list of these. OCaml has no type for that, so [node] looks at the
-   value, and this is the one place where Fur does. Whatever is none of them is refused: a record is not read as if it were
-   markup, and nothing but {!raw} gets into a page unescaped. What cannot be told apart is an int from a constant
-   constructor: [None], [false] and [[]] are 0. The ppx therefore writes {!frag} around what it sees to be a list. *)
+(* What stands between braces is an int, a float, a string, markup or a list of these. OCaml has no type for that, so [node] looks at the value, and this is the one
+   place where Fur does. Whatever is none of them is refused: a record is not read as if it were markup, and nothing but {!raw} gets into a page unescaped. An int
+   cannot be told from a constant constructor: [None], [false] and [[]] are 0. So the ppx writes {!frag} around what it sees to be a list. *)
 let not_a_child r =
   let what =
     if Obj.tag r = Obj.closure_tag then "a function (is an argument missing?)"
@@ -204,10 +202,7 @@ let is_void = function
   | "area" | "base" | "br" | "col" | "embed" | "hr" | "img" | "input" | "link" | "meta" | "source" | "track" | "wbr" -> true
   | _ -> false
 
-(* ONE serializer. [style] is a per-element hook returning extra inline-style declarations to merge into
-   the element — the seam the email inliner uses to flatten a stylesheet into [style=] attributes. The
-   stylesheet decls go FIRST, so an explicit inline [style] (appended after) still wins per the cascade.
-   Plain [to_html] passes a constant-[None] hook, so it serializes exactly as before. *)
+(* [style] gives an element more declarations, for mails. They come first, so what the element says itself wins. *)
 let merge_style attrs extra =
   match extra with
   | None | Some "" -> attrs
@@ -216,10 +211,7 @@ let merge_style attrs extra =
       List.map (function Attr ("style", e) -> Attr ("style", s ^ ";" ^ e) | a -> a) attrs
     else Attr ("style", s) :: attrs
 
-(* ONE pass into ONE buffer. (It used to build every element as a string from its children's strings,
-   so each level of nesting copied its whole subtree again: allocation grew with page size times tree
-   depth, and a 90 KB page spent its tail latency in the GC.) [style = None] skips building the
-   per-element attribute list the hook would need. *)
+(* One pass into one buffer: nothing is built for an element and copied into its parent. *)
 let html_into b (style : (tag:string -> attrs:(string * string) list -> string option) option) v =
   let rec go = function
     | Text s -> escape_into b s

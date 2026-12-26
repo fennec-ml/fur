@@ -1,8 +1,5 @@
-(* A form in ANY page — a static one, a handler, a hydrated SPA — carries the token
-   the same way. On the server the provider (installed by whoever serves the pages)
-   mints the token and puts it in this render's data seed; the browser reads it back from the seed (and
-   keeps it: a later client-side render of the same form needs it again). Only a page that renders a
-   field mints one, so pages without forms never start a session. *)
+(* The token is in the data of the page, so a form has it on both sides, however it came to be there. The browser keeps it: a later render of the same
+   form needs it again. Only a page with a field asks for one, so pages without forms begin no session. *)
 
 open Reactive
 open Markup

@@ -41,10 +41,8 @@ let rec child c =
     | None, Some name when makes_markup name -> c
     | None, _ -> [%expr Fur.node [%e c]])
 
-(* ---- Elements ----
-   The attributes of an element are known when it is compiled, so it becomes [Fur.h tag [ … ] children] at once, each attribute
-   written as its kind wants it and all in the order of the table: the vnode that [Fur_html] would build, without its function
-   of fifty arguments and without a byte of it in a bundle. *)
+(* The attributes of an element are known when it is compiled, so it becomes [Fur.h tag [ … ] children] at once, each written as its kind wants it and all in the order
+   of the table. That is what [Fur_html] would build, without its function of fifty arguments and without a byte of it in a page. *)
 
 let text_of = function Labelled name | Optional name -> name | Nolabel -> ""
 

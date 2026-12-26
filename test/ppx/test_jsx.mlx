@@ -1,21 +1,10 @@
-(* Behavioural proof of the fur.ppx JSX desugars — every NEW userland form compiles through the
-   ppx AND renders to the expected HTML (via Fur.to_html, the native SSR path). This is the
-   ppx-level twin of the example components' inline `let%test`s: it pins that the sugar lowers to the
-   right runtime calls (text/node/frag/get) by checking the OUTPUT, not the pretty-printed source.
-
-   Covered (userland writes the JSX-identical `{expr}` value escape; the .mlx pre-pass lowers it to
-   the paren value-child the ppx then desugars):
-     2. auto-node — a `{expr}` value child needs no `node`; int/float/string/vnode all coerce.
-     3. frag inference — a `{each …}` list child auto-wraps in a fragment (no `frag (each …)`).
-     4. !s read sugar — `!s` in a value child / attribute / ordinary expr means `get s`.
-   Plus: idempotency (an explicit `{node …}`/`{frag …}` still works, never double-wrapped), and the
-   `"string"` text child (the escape hatch for a literal `{` / significant whitespace). *)
+(* What the ppx makes of markup, seen from the HTML that comes out. *)
 
 let html (thunk : unit -> Fur.vnode) = Fur.to_html (thunk ())
 
 let has = Hunt_unit.contains
 
-(* ---- 2. auto-node: {expr} value children of every coercible type, no `node` written ---- *)
+(* auto-node: {expr} value children of every coercible type, no `node` written *)
 
 let auto_node () =
   let s = "txt" and i = 7 and f = 1.5 in
@@ -32,7 +21,7 @@ let%test "auto-node: int value child coerces" = has (html (auto_node ())) ">7<"
 let%test "auto-node: float value child coerces" = has (html (auto_node ())) ">1.5<"
 let%test "auto-node: value expression child" = has (html (auto_node ())) ">txt!<"
 
-(* ---- 3. frag inference: a {each …} list child, no `frag` wrapper ---- *)
+(* frag inference: a {each …} list child, no `frag` wrapper *)
 
 let each_list () =
   let xs = [ "a"; "b"; "c" ] in
@@ -50,7 +39,7 @@ let%test "List.map list child auto-frags" =
   let o = html (mapped ()) in
   has o "<li>x</li>" && has o "<li>y</li>"
 
-(* ---- 4. !s read sugar — value child, attribute, and ordinary expression ---- *)
+(* !s read sugar — value child, attribute, and ordinary expression *)
 
 let bang () =
   let count = signal 41 in
@@ -75,7 +64,7 @@ let bang_live () =
 
 let%test "!s: reads the current signal value" = has (html (bang_live ())) ">9<"
 
-(* ---- idempotency: an explicit {node …}/{frag …} still compiles and is not double-wrapped ---- *)
+(* idempotency: an explicit {node …}/{frag …} still compiles and is not double-wrapped *)
 
 let explicit () =
   let xs = [ "p"; "q" ] in
@@ -136,7 +125,7 @@ let frag_empty () = fun () -> <div><></></div>
 
 let%test "empty fragment renders nothing" = has (html (frag_empty ())) "<div></div>"
 
-(* ---- 5. elements lower straight to Fur.h from the spec: the SAME vnode Fur_html builds ----
+(* elements lower straight to Fur.h from the spec: the SAME vnode Fur_html builds
    Differential: each JSX element renders byte-identically to the generated labeled function, across
    every attribute kind — string, int, bool (literal and computed), event, an optional [?attr], the
    data-/aria- extras and an [attrs=] spread (the tail, after the spec-ordered labeled ones), a key,
@@ -207,7 +196,7 @@ let%test "drag and drop: a draggable card and a drop zone, in React's spelling" 
   && Fur.to_html (<li draggable=false>"pinned"</li>) = {|<li draggable="false">pinned</li>|}
   && same (fun () -> <li draggable=true>"c"</li>) (fun () -> Fur_html.li ~draggable:true [ Fur.text "c" ])
 
-(* ---- 6. islands: <M.island … /> is Island.render with the attributes as the props record ---- *)
+(* islands: <M.island … /> is Island.render with the attributes as the props record *)
 
 module Greeter = struct
   type t = { who : string; times : int }

@@ -12,10 +12,7 @@ let chain attrs tail =
 
 let () =
   print_string
-    {|(* GENERATED from fur_html_spec.ml by gen/gen.ml — edit the spec, not this file.
-   Typed HTML for hand-written .ml: per-element labeled attrs + value types (an unknown attribute is a
-   compile error). Escape hatch: ?attrs / Fur.h. The .mlx JSX path does not call these: the fur ppx
-   lowers elements straight to Fur.h from the same table. *)
+    {|(* Made from fur_html_spec.ml by gen.ml. An element is a function whose labels are its attributes. *)
 
 let s_ n v tl = match v with Some v -> Fur.attr n v :: tl | None -> tl
 let i_ n v tl = match v with Some v -> Fur.attr n (string_of_int v) :: tl | None -> tl

@@ -1,16 +1,7 @@
 (* The <head> of a page, from the components on it.
 
-   Any component registers a contribution in its SETUP via [Head.use (fun () -> [...])].
-   The closure is a reactive effect, so reading a signal inside it makes that head
-   entry DYNAMIC. Contributions register in depth-first tree order (a parent's setup
-   runs before its children's), and [resolve] keeps the LAST occurrence per key — so
-   a deeper/later component overrides a shallower one ("deepest wins").
-
-   Rehydration safety: this is isomorphic code (identical on server + client). SSR
-   emits each resolved tag with data-fh="<content-key>"; the client reconciles
-   document.head keyed by that same key. Same inputs -> same resolve -> the client's
-   first pass is a no-op. Defaults therefore belong in the app tree (e.g. App's
-   setup), NOT baked server-only into the template, or the two sides would disagree. *)
+   Each says what it has in its setup, a parent before its children, and of two with the same key the later one counts. The server writes the key into the tag as
+   [data-fh], and the browser finds the tags by it, so taking over a page changes nothing. *)
 
 open Reactive
 open Markup
@@ -27,10 +18,7 @@ type tag =
 (* typed tag builders — for dynamic batches via [use] (read like markup, stay data) *)
 module Tag = struct
   let title s = Title s
-  (* THE generic meta builder — give [~name] (a name-meta: description / robots / viewport / theme-color)
-     or [~property] (a property-meta: Open Graph's og:*, article:*, …). There is deliberately no
-     per-vocabulary sugar (no [og]/[twitter]/…) — you write the property string, and one builder covers
-     every meta vocabulary without opening that pandora's box. *)
+  (* one function for all that is a <meta>: by [name], or by [property] as Open Graph has it *)
   let meta ?name ?property content =
     let key =
       match property with
@@ -50,12 +38,8 @@ end
 let%test "structured data never ends its <script>, and says the same" =
   Tag.json_ld {|{"name":"Say \"hi\" </script><b>","n":3}|} = Json_ld {|{"name":"Say \"hi\" \u003c/script>\u003cb>","n":3}|}
 
-(* the registry: ordered (source-id, tags) (a later source overrides an earlier) + the slot-id
-   allocator. PER-REQUEST: fiber-local on the concurrent native server (via the Platform's render
-   context — the SAME one Data uses, so one binding isolates both), a single global on the browser
-   (one document). Lazily created on first use; the Obj cast is sound + contained here (only Head
-   ever stores/reads this slot, always as a [ctx]). This is what stops one request's <title> from
-   leaking into another's on the parallel server. *)
+(* What the components of this render have said, in their order. It belongs to the render, so no title gets into the page of another. The [Obj] is safe: only this
+   module has the slot. *)
 type ctx = { sources : (int * tag list) list signal; counter : int ref }
 
 let ctx () : ctx =
@@ -101,10 +85,7 @@ let link ~rel ?attrs href = one (Tag.link ~rel ?attrs href)
 let json_ld j = one (Tag.json_ld j)
 let lang code = one (Tag.lang code)
 
-(* a content fingerprint for keys: rendered into the SSR head (data-fh) and recomputed in the
-   browser, so it must agree native ↔ jsoo — [Hashtbl.seeded_hash] on a string is specified to (the
-   stdlib's portable hash; jsoo's runtime mirrors it), and two seeds give 60 bits. (Digest/MD5 here
-   cost every client bundle the md5 runtime, and [Hashtbl] itself would bring [Printf].) *)
+(* The key of a tag, the same on both sides: OCaml specifies this hash, and js_of_ocaml has it. Two seeds make 60 bits. *)
 external hash : int -> int -> int -> string -> int = "caml_hash" [@@noalloc]
 
 let fingerprint s =
@@ -212,10 +193,7 @@ let to_ssr () =
       | Lang _ -> "")
   |> String.concat ""
 
-(* per-request Head isolation: each render context (a [Data.with_context] binding — fiber-local
-   on the concurrent server, the reset fallback outside Eio) gets its OWN Head registry, so one render's
-   <title>/meta can never leak into the next. Unit-level proof of the server fix; the http suite proves
-   it end-to-end (a no-title /hello after a titled /). *)
+(* each render has its own *)
 let%test "Head registry is per-context — tags do not leak across renders" =
   let sub h n =
     let nh = String.length h and nn = String.length n in

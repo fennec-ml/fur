@@ -1,7 +1,4 @@
-(* Times as pages show them: pure arithmetic in UTC with no Unix and no clock library, so the server's
-   first paint and the browser's live update print the same text. Everything goes through whole days
-   (Float.floor (t / 86400)), never int_of_float of the raw seconds, so it is exact in the browser's
-   32-bit ints too. *)
+(* Whole days first, and never an int of the seconds: an int has 32 bits in a browser. *)
 
 let minutes n = float_of_int n *. 60.
 let hours n = float_of_int n *. 3600.
