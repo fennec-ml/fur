@@ -198,7 +198,7 @@ let rec resolved properties css =
 
 (* ---- the module ---- *)
 
-let write ?(check = fun ~file:_ _ -> ()) ?tokens ~into folders =
+let write ?(check = fun ~file:_ _ -> ()) ?(in_pages = fun _ -> true) ?tokens ~into folders =
   let properties = match tokens with Some sheet -> properties (Files.read sheet) | None -> [] in
   let sheets =
     List.concat_map
@@ -212,14 +212,14 @@ let write ?(check = fun ~file:_ _ -> ()) ?tokens ~into folders =
             | styles ->
               List.iter (fun (at, css) -> check ~file (String.map (function '\n' -> '\n' | _ -> ' ') (String.sub source 0 at) ^ css)) styles;
               let styles = List.map snd styles in
-              Some (scope styles, String.concat "\n" styles))
+              Some (in_pages file, scope styles, String.concat "\n" styles))
           (Files.mlx folder))
       folders
   in
-  let rules (scope, css) = List.map (fun (selector, body) -> Printf.sprintf "  (%S, %S, %S);\n" scope selector (resolved properties body)) (inline css) in
+  let rules (_, scope, css) = List.map (fun (selector, body) -> Printf.sprintf "  (%S, %S, %S);\n" scope selector (resolved properties body)) (inline css) in
   Files.write into
     (Printf.sprintf "(* The styles of the components. *)\nlet css = {furcss|%s|furcss}\n\nlet inline = [\n%s]\n"
-       (String.concat "\n" (List.map (fun (scope, css) -> scoped ~scope css) sheets))
+       (String.concat "\n" (List.filter_map (fun (in_pages, scope, css) -> if in_pages then Some (scoped ~scope css) else None) sheets))
        (String.concat "" (List.concat_map rules sheets)))
 
 let%test "the module of an app's styles" =
@@ -233,4 +233,7 @@ let%test "the module of an app's styles" =
   let scope = scope [ ".card { color: var(--ink, black); gap: var(--none, calc(1px + 2px)) }" ] in
   Hunt_unit.contains made (Printf.sprintf ".card[data-fur=%S] { color: var(--ink, black)" scope)
   && Hunt_unit.contains made (Printf.sprintf "(%S, \".card\", \"color: #111; gap: var(--none, calc(1px + 2px))\");" scope)
+  && (write ~in_pages:(fun file -> Filename.basename file <> "card.mlx") ~into [ Filename.concat folder "c" ];
+      let made = Files.read into in
+      Hunt_unit.contains made "{furcss||furcss}" && Hunt_unit.contains made ".card")
   && match !checked with [ ("card.mlx", css) ] -> String.starts_with ~prefix:"         \n" css && Hunt_unit.contains css "\n              .card {" | _ -> false
