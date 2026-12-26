@@ -342,7 +342,7 @@ module Data : sig
     val fn : (unit -> 'a) -> 'a t
   end
 
-  (** A text that the server fetches for this component. What only this browser knows is local state, a {!val:signal}. *)
+  (** A text that the server fetches for this component. For local state, which only this browser has, use {!val:signal} instead. *)
   val local : string -> fallback:string -> string Server_only.t -> string t
   val model_local : 'a Json.t -> string -> fallback:'a -> 'a Server_only.t -> 'a t
 
@@ -430,7 +430,7 @@ val param_or : string -> string -> string
 (** Read the URL path of this page in a component, a layout or a page: ["/foxes/7"]. A nav highlights its active link with it: [class={if pathname () = "/about" then "here" else ""}]. *)
 val pathname : unit -> string
 
-(** Get a URL query parameter. Read it in any view, a page, a component or that of a form: [query "page"] at [/foxes?page=2] is [Some "2"]. *)
+(** Get a URL query parameter. Read it in any view, that of a page, a component or a form's handler: [query "page"] at [/foxes?page=2] is [Some "2"]. *)
 val query : string -> string option
 
 (** All of them, in their order. *)
