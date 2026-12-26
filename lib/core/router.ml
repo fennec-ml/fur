@@ -10,7 +10,7 @@ module Platform = Fur_platform
 type page = unit -> (unit -> vnode)
 
 (* without a page the server answers there in a way of its own *)
-type route = { pattern : Matcher.t; name : string; page : page option; apart : bool; within : (string * page) list }
+type route = { pattern : Matcher.t; name : string; page : page option; apart : bool; within : (string * page) list; asked : string option }
 type t = { base : string; mutable routes : route list; not_found : page option;
            current : string signal; mutable cur_params : Matcher.params;
            search : (string * string) list signal;  (* the current URL's query, decoded *)
@@ -49,12 +49,19 @@ let is_missing rel = Data.seed missing_key = Some rel
 (* A page says that what it should show does not exist. The outlet forgets it with the next render, so it has to be said in each. *)
 let mark_not_found () = (current ()).last_not_found <- true
 
-let page ?name ?(apart = false) ?(within = []) pattern p t =
-  t.routes <- t.routes @ [ { pattern = Matcher.of_string pattern; name = Option.value name ~default:pattern; page = Some p; apart; within } ];
+let page ?name ?(apart = false) ?(within = []) ?asked pattern p t =
+  t.routes <- t.routes @ [ { pattern = Matcher.of_string pattern; name = Option.value name ~default:pattern; page = Some p; apart; within; asked } ];
   t
 
+let with_page ?(within = []) pattern p t =
+  let t = clone_for_render t in
+  t.routes <- { pattern = Matcher.of_string pattern; name = pattern; page = Some p; apart = false; within; asked = None } :: t.routes;
+  t
+
+let not_found t = t.not_found
+
 let elsewhere pattern t =
-  t.routes <- t.routes @ [ { pattern = Matcher.of_string pattern; name = pattern; page = None; apart = false; within = [] } ];
+  t.routes <- t.routes @ [ { pattern = Matcher.of_string pattern; name = pattern; page = None; apart = false; within = []; asked = None } ];
   t
 
 (* the first route that takes a relative path, and what stands in its holes *)
@@ -94,6 +101,11 @@ let%test_unit "absolutize root->base" =
   Hunt_unit.check_eq "absolutize root->base"
     ~expected:"/shop" ~got:(absolutize "/shop" "/")
 
+(* The part of a path that a layout is for: /p/sand of /p/sand/settings, if it is the layout of /p/:pack. *)
+let part_of rel layout =
+  let rec first n = function name :: rest when n > 0 -> name :: first (n - 1) rest | _ -> [] in
+  String.concat "/" (first (List.length (Path.split layout)) (Path.split rel))
+
 (* does one of this app's routes match [href] (an absolute path, query/hash ignored)? A miss is not
    this app's page — a server form, a handler, another app on the host, a real 404 — so the client
    router leaves it to a full page load instead of rendering its own not-found for it *)
@@ -107,8 +119,12 @@ let handles (t : t) (href : string) : bool =
   let of_this_host = String.starts_with ~prefix:"/" cut && not (String.starts_with ~prefix:"//" cut) in
   let path = Path.plain cut in
   let here = peek t.current and there = relativize t.base path in
-  let apart rel = match first t rel with Some (r, _) -> r.apart | None -> false in
-  of_this_host && Path.covers t.base path && Option.is_some (route t there) && (here = there || not (apart here || apart there))
+  let is_let_in from into =
+    let apart = function Some (r, _) -> r.apart | None -> false in
+    let has_asked layout = match from with Some (r, _) -> List.mem_assoc layout r.within && part_of here layout = part_of there layout | None -> false in
+    not (apart from || apart into) && match into with Some ({ asked = Some layout; _ }, _) -> has_asked layout | _ -> true
+  in
+  of_this_host && Path.covers t.base path && Option.is_some (route t there) && (here = there || is_let_in (first t here) (first t there))
 
 let%test "an app handles only its own routes: a server page on the same host is a full load" =
   let dummy _ = fun () -> Markup.text "" in
@@ -130,6 +146,15 @@ let%test "a page that stands apart is loaded, and so is the next one; its own qu
   let from here = set shop.current (relativize "/shop" here); handles shop in
   (not (from "/shop" "/shop/orders/7")) && from "/shop" "/shop/about"
   && (not (from "/shop/orders/7" "/shop/about")) && (not (from "/shop/orders/7" "/shop/orders/8")) && from "/shop/orders/7" "/shop/orders/7?tab=mail"
+
+let%test "the server is asked at the door of a layout, and not again behind it" =
+  let blank () () = Markup.text "" in
+  let pack = ("/p/:pack", blank) and settings = ("/p/:pack/settings", blank) in
+  let tool = make () |> page "/" blank |> page ~within:[ pack ] ~asked:"/p/:pack" "/p/:pack" blank |> page ~within:[ pack ] ~asked:"/p/:pack" "/p/:pack/members" blank
+             |> page ~within:[ pack; settings ] ~asked:"/p/:pack/settings" "/p/:pack/settings" blank |> page "/*" blank in
+  let from here = set tool.current here; handles tool in
+  (not (from "/" "/p/sand")) && from "/p/sand" "/p/sand/members" && (not (from "/p/sand" "/p/dune")) && from "/p/sand" "/"
+  && (not (from "/p/sand/members" "/p/sand/settings")) && from "/p/sand/settings" "/p/sand/members" && not (from "/p/sand/else" "/p/sand")
 
 let%test "an address that the server answers by itself is no page of the app, though a pattern behind it would take it" =
   let shop = make ~base:"/shop" () |> elsewhere "/products/new" |> page "/products/:id" (fun () () -> Markup.text "") in
@@ -236,6 +261,7 @@ let path t (CamlinternalFormatBasics.Format (fmt, _) : ('a, unit, string) format
     let path =
       match spread path with
       | Some path -> path
+      | None when t.routes = [] -> path
       (* the value is one that no path can have, as ""; that is no mistake of the link, and no reason for the page to fail *)
       | None when Option.is_some (spread (fst (written (fun v -> if Path.is_name v then Path.encode v else "_")))) -> path
       | None -> failwith ("router: no route has the path " ^ path ^ " (Router.ext is for links out of the app)")
@@ -266,11 +292,6 @@ let sync_path abs = flush_sync (fun () -> set_path (current ()) abs); flush_moun
 let navigate abs =
   if !is_browser && not (handles (current ()) abs) then Platform.location_assign abs
   else (Platform.push_state abs; sync_path abs)
-
-(* The part of a path that a layout is for: /p/sand of /p/sand/settings, if it is the layout of /p/:pack. *)
-let part_of rel layout =
-  let rec first n = function name :: rest when n > 0 -> name :: first (n - 1) rest | _ -> [] in
-  String.concat "/" (first (List.length (Path.split layout)) (Path.split rel))
 
 let rec behind layout = function [] -> None | (name, _) :: rest -> if name = layout then Some rest else behind layout rest
 
@@ -304,6 +325,13 @@ let%fixture packs ?(counted = ignore) () =
   make ~base:"/app" ~not_found:(named "lost") ()
   |> page "/" (named "start") |> page ~within:[ pack ] "/p/:pack" (named "boards") |> page ~within:[ pack ] "/p/:pack/members" (named "members")
   |> page ~within:[ pack; settings ] "/p/:pack/settings" (named "general") |> page ~within:[ pack; settings ] "/p/:pack/settings/plan" (named "plan")
+
+let%test "a page that a server has drawn stands in the app for one render, whose links are those of the app" =
+  let app = packs () |> elsewhere "/p/:pack/plan" in
+  let one = with_page ~within:[ ("/p/:pack", fun () () -> h "pack" [] [ outlet ~within:"/p/:pack" (current ()) ]) ] "/p/:pack/plan" (fun () () -> text "drawn") app in
+  let shown t = activate t; set_path t "/app/p/sand/plan"; Markup.to_html (outlet t) in
+  shown one = "<pack>drawn</pack>" && path one "/p/%s/members" "sand" = "/app/p/sand/members" && (match path one "/nope" with _ -> false | exception Failure _ -> true)
+  && shown app = "lost " && path (make ~base:"/app" ()) "/p/%s" "a b" = "/app/p/a%20b"
 
 let%test "each layout stands around those that are deeper, and all of them around the page" =
   let t = packs () in

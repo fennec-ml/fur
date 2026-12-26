@@ -480,8 +480,10 @@ module Router : sig
       @param within the layouts between the one of the app and this page, the outermost first, each with the beginning of the pattern that it is for:
         [~within:[ ("/p/:pack", Pack.make); ("/p/:pack/settings", Settings.make) ]]. A layout shows what is in it with
         [outlet ~within:"/p/:pack" ()]. It stays, with all that has been done in it, from one of its pages to the next, as long as that part of
-        the address is the same *)
-  val page : ?name:string -> ?apart:bool -> ?within:(string * page) list -> string -> page -> t -> t
+        the address is the same
+      @param asked the deepest of these layouts of which the server says who may see it. A link into it loads the page, and one from a page in it to
+        another does not *)
+  val page : ?name:string -> ?apart:bool -> ?within:(string * page) list -> ?asked:string -> string -> page -> t -> t
 
   (** An address that the server answers in a way of its own, a form perhaps: a link there loads it. It stands before a {!val-page} that
       would take it as well, as [/products/new] before [/products/:id]. *)
@@ -489,6 +491,7 @@ module Router : sig
 
   (** {2 Links} *)
 
+  (** While somebody works on it, a path that no page has raises. A router without any pages takes every path. *)
   val path : t -> ('a, unit, string) format -> 'a
   val href : t -> string -> (string * string) list -> string
 
@@ -526,6 +529,12 @@ module Router : sig
 
   (** The same pages, with an address of its own. *)
   val clone_for_render : t -> t
+
+  (** The same, for one render, with a page that somebody else has drawn already: it comes before all others. *)
+  val with_page : ?within:(string * page) list -> string -> page -> t -> t
+
+  (** Its page for what is not there. *)
+  val not_found : t -> page option
 
   val activate : t -> unit
 

@@ -25,9 +25,9 @@ let start (mounts : Fur.Mount.t list) =
     (Fur.Mount.of_path mounts (Fur_client_router.pathname ()))
 
 (* It has no routes, but its components may ask for the address. *)
-let start_page ~into view =
+let start_page ?base ~into view =
   install_data ();
-  let router = Fur.Router.make () in
+  let router = Fur.Router.make ?base () in
   Fur.Router.activate router;
   Fur.Router.set_path router (Fur_client_router.address ());
   boot ~into view
