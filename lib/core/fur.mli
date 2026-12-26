@@ -23,8 +23,8 @@
     Data that arrives by itself, over a socket for instance, goes into one as well: whoever receives it calls {!set}. *)
 type 'a signal
 
-(** The local state of a component, with what it is in the beginning: [let count = signal 0 in] for a counter, [let open_ = signal false in] for a boolean to
-    toggle. A {!set} to something equal is no change. Equal is what [=] says, or for a value with a function in it, the same one; [eq] decides otherwise. *)
+(** Local state: what one component alone knows, with what it is in the beginning. [let count = signal 0 in] is a local counter, [let open_ = signal false in] a boolean
+    to toggle. An SSR page shows that first value, and it lives in the browser from there. A {!set} to something equal is no change. Equal is what [=] says, or for a value with a function in it, the same one; [eq] decides otherwise. *)
 val signal : ?eq:('a -> 'a -> bool) -> 'a -> 'a signal
 
 (** Read it, and run again when it changes: the markup of a component does, and so does {!watch}. In an [.mlx] file it is [!s]. *)
@@ -170,7 +170,7 @@ val attr : string -> string -> attr
 
 val class_ : string -> attr
 
-(** A handler for any event: [on "click" f] is what [onClick={f ()}] is in an element. *)
+(** Add a handler for an event: [on "click" f] is a click handler, as [onClick={f ()}] is in an element. *)
 val on : string -> (unit -> unit) -> attr
 
 (** Renders a list of items in a component: [<ul>{each foxes (fun fox -> <li>{fox}</li>)}</ul>]. Where items come and go each has a key, [<li key={fox.id}>], and
@@ -192,8 +192,9 @@ val props : eq:('p -> 'p -> bool) -> 'p -> ('p signal -> unit -> vnode) -> unit 
     For anything else it raises [Invalid_argument], and says what it was. A constant constructor cannot be told from an [int]. *)
 val node : 'a -> vnode
 
-(** A number for an SVG chart, as [<rect width={w} />] writes it: [12], [0.5], or [40] for [40.]. A [string] stays. The ppx calls it by itself; it is for a [points] or a
-    [d] that you put together. *)
+(** Draw an SVG chart, an icon or a diagram in a component: [<svg>], [<rect>], [<path>] and the others are elements, and their numbers may be computed, as in
+    [<rect x={i * 24} width={w} height=12 />]. This is how such a number is written: [12], [0.5], [40] for [40.], and a [string] as it is. Call it for a [points]
+    or a [d] that you put together. *)
 val num : 'a -> string
 
 (** A key, of an [int] or a [string]. *)
@@ -342,6 +343,7 @@ module Data : sig
     val fn : (unit -> 'a) -> 'a t
   end
 
+  (** A text that the server fetches for this component. What only this browser knows is a {!signal}. *)
   val local : string -> fallback:string -> string Server_only.t -> string t
   val model_local : 'a Json.t -> string -> fallback:'a -> 'a Server_only.t -> 'a t
 
@@ -426,10 +428,10 @@ val param : string -> string option
 (** The same, or else the second. *)
 val param_or : string -> string -> string
 
-(** The path of this page's URL, as ["/foxes/7"]. A nav highlights its active link with it: [class={if pathname () = "/about" then "here" else ""}]. *)
+(** Read the URL path of this page in a component, a layout or a page: ["/foxes/7"]. A nav highlights its active link with it: [class={if pathname () = "/about" then "here" else ""}]. *)
 val pathname : unit -> string
 
-(** Get a query parameter of the URL: [query "page"] at [/foxes?page=2] is [Some "2"]. *)
+(** Read a URL query parameter in any view, a page, a component or that of a form: [query "page"] at [/foxes?page=2] is [Some "2"]. *)
 val query : string -> string option
 
 (** All query parameters of the URL, in their order. *)
