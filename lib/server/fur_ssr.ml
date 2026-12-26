@@ -29,7 +29,7 @@ let handler ?(styles = "") ?(head_extra = "") ?source ~(mounts : Fur.Mount.t lis
     | _, Some key -> Fur.Data.answer key
     | body, None ->
       let ctx = Fur.Doc.around ~head:head_extra ~styles ~script:(Fur.Mount.script m) body in
-      (* an unmatched path renders the app's not_found page (rest__.mlx) — return it with a 404 status so
+      (* an unmatched path renders the app's not_found page (not_found.mlx) — return it with a 404 status so
          crawlers and clients see a real not-found, not a soft-404 (200). A matched page is 200. *)
       let status = if Fur.Router.rendered_not_found router then 404 else 200 in
       `Html (status, Fur.document (m.document ctx))

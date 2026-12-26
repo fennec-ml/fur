@@ -1,17 +1,17 @@
 (** The pages of an app are its files, and so are their paths.
 
-    - [about.mlx] is [/about], [docs/index.mlx] is [/docs]
+    - [about.mlx] is [/about], [about_us.mlx] is [/about-us], [docs/index.mlx] is [/docs]
     - [products/id_.mlx] is [/products/:id]
     - [docs/rest__.mlx] is [/docs/*], everything below that no other page takes
-    - [rest__.mlx] of the app itself is its page for what is not there, with a 404
+    - [not_found.mlx] of the app itself is its page for what is not there, with a 404
     - [layout.mlx] stands around all of them, and [main.mlx] says where the app is and what document it has
 
     Each is a module with a [make], in a library with [(include_subdirs qualified)]. *)
 
 type segment = Literal of string | Param of string | Rest of string
 
-(** The segments of a page, of its file in the app: ["products/id_.mlx"]. [None] for the layout, for main, and for what is no
-    page. *)
+(** The segments of a page, of its file in the app: ["products/id_.mlx"]. [None] for a layout, for main, for [not_found.mlx], and
+    for what is no page. *)
 val segments : string -> segment list option
 
 (** ["/products/:id"], as {!val:Fur.Router.page} takes it. *)
@@ -19,9 +19,6 @@ val pattern : segment list -> string
 
 (** What the page is called in the [Paths] of its app: [products_id]. *)
 val name : segment list -> string
-
-(** Whether this is the page for what is not there. *)
-val is_missing : segment list -> bool
 
 type page = { file : string; segments : segment list }
 

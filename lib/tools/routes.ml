@@ -6,10 +6,12 @@ let segment name =
   let without n = String.sub name 0 (String.length name - n) in
   if String.ends_with ~suffix:"__" name && String.length name > 2 then Rest (without 2)
   else if String.ends_with ~suffix:"_" name && String.length name > 1 then Param (without 1)
-  else Literal name
+  else Literal (String.map (function '_' -> '-' | c -> c) name)
+
+let not_found = "not_found.mlx"
 
 let segments file =
-  if file = "main.mlx" || file = "layout.mlx" || not (Filename.check_suffix file ".mlx") then None
+  if file = "main.mlx" || file = not_found || Filename.basename file = "layout.mlx" || not (Filename.check_suffix file ".mlx") then None
   else
     match List.rev (String.split_on_char '/' (Filename.chop_suffix file ".mlx")) with
     | "index" :: folders -> Some (List.rev_map segment folders)
@@ -32,8 +34,6 @@ let value name =
 let name = function
   | [] -> "root"
   | segments -> value (String.concat "_" (List.map (function Literal s | Param s | Rest s -> s) segments))
-
-let is_missing = function [ Rest _ ] -> true | _ -> false
 
 let pages app =
   let pages = List.filter_map (fun file -> Option.map (fun segments -> { file; segments }) (segments file)) (Files.mlx app) in
@@ -62,8 +62,8 @@ let%fixture app files f = Hunt_unit.with_files (List.map (fun file -> (file, "")
 let%fixture routes files = app files (fun app -> List.map (fun page -> (pattern page.segments, page.file)) (pages app))
 
 let%test "a file is its path" =
-  routes [ "index.mlx"; "about.mlx"; "docs/index.mlx"; "docs/intro.mlx"; "main.mlx"; "layout.mlx"; "notes.md" ]
-  = [ ("/", "index.mlx"); ("/about", "about.mlx"); ("/docs", "docs/index.mlx"); ("/docs/intro", "docs/intro.mlx") ]
+  routes [ "index.mlx"; "about.mlx"; "docs/index.mlx"; "docs/intro.mlx"; "about_us.mlx"; "main.mlx"; "layout.mlx"; "docs/layout.mlx"; "not_found.mlx"; "notes.md" ]
+  = [ ("/", "index.mlx"); ("/about", "about.mlx"); ("/about-us", "about_us.mlx"); ("/docs", "docs/index.mlx"); ("/docs/intro", "docs/intro.mlx") ]
 
 let%test "a name is asked before a parameter, and that before a rest" =
   routes [ "products/id_.mlx"; "products/new.mlx"; "docs/rest__.mlx"; "docs/api/rest__.mlx"; "docs/intro.mlx"; "lang_/rest__.mlx" ]
@@ -93,8 +93,8 @@ let module_ page = String.concat "." (List.map String.capitalize_ascii (String.s
 let app_name app = match Filename.basename app with "." -> Filename.basename (Sys.getcwd ()) | name -> name
 
 let write ~app ~into =
-  let missing, pages = List.partition (fun page -> is_missing page.segments) (pages app) in
-  let not_found = String.concat "" (List.map (fun page -> Printf.sprintf " ~not_found:%s.make" (module_ page)) missing) in
+  let pages = pages app in
+  let not_found = if Sys.file_exists (Filename.concat app not_found) then " ~not_found:Not_found.make" else "" in
   let route page = Printf.sprintf "  |> Router.page %S %s.make\n" (pattern page.segments) (module_ page) in
   let path page =
     let holes = List.filter_map (function Literal _ -> None | Param p -> Some (p, value p) | Rest r -> Some ("*", value r)) page.segments in
@@ -119,14 +119,13 @@ let write ~app ~into =
 let%test "what is written for an app" =
   Hunt_unit.with_files
     [ ("shop/main.mlx", "let base = \"\"\nlet static = true\n"); ("shop/layout.mlx", ""); ("shop/index.mlx", ""); ("shop/new.mlx", "");
-      ("shop/products/id_.mlx", ""); ("shop/docs/rest__.mlx", ""); ("shop/rest__.mlx", "") ]
+      ("shop/products/id_.mlx", ""); ("shop/docs/rest__.mlx", ""); ("shop/not_found.mlx", "") ]
   @@ fun folder ->
   let app = Filename.concat folder "shop" in
   write ~app ~into:app;
   let routes = Files.read (Filename.concat app "routes.ml") and paths = Files.read (Filename.concat app "paths.ml") in
-  Hunt_unit.contains routes "Router.make ~base ~not_found:Rest__.make ()" && Hunt_unit.contains routes "|> Router.page \"/products/:id\" Products.Id_.make"
+  Hunt_unit.contains routes "Router.make ~base ~not_found:Not_found.make ()" && Hunt_unit.contains routes "|> Router.page \"/products/:id\" Products.Id_.make"
   && Hunt_unit.contains routes "app = \"shop\"; static = true"
-  && (not (Hunt_unit.contains routes "Router.page \"/*\""))
   && Hunt_unit.contains paths "let root () = Router.at Main.base \"/\" []\n" && Hunt_unit.contains paths "let new_ () = "
   && Hunt_unit.contains paths "let products_id ~id = Router.at Main.base \"/products/:id\" [(\"id\", id)]\n"
   && Hunt_unit.contains paths "let docs_rest ~rest = Router.at Main.base \"/docs/*\" [(\"*\", rest)]\n"

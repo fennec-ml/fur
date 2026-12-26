@@ -33,9 +33,10 @@ v}
   {tr {th file} {th page}}
   {tr {td [index.mlx]} {td [/]}}
   {tr {td [about.mlx]} {td [/about]}}
+  {tr {td [about_us.mlx]} {td [/about-us]}}
   {tr {td [foxes/name_.mlx]} {td [/foxes/:name], and {!Fur.param} says which}}
   {tr {td [docs/rest__.mlx]} {td everything below [/docs] that no other page takes}}
-  {tr {td [rest__.mlx]} {td what there is no page for, with a 404}}
+  {tr {td [not_found.mlx]} {td what there is no page for, with a 404}}
   {tr {td [layout.mlx]} {td what stands around all of them, with {!Fur.outlet} where the page goes}}
   {tr {td [main.mlx]} {td where the app is mounted, [base], whether it is [static], and its document, [template]}}
 }

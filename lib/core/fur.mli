@@ -477,6 +477,10 @@ module Router : sig
   (** The first that fits is taken. [:name] is one segment, and [*rest] at the end all that are left. *)
   val page : ?name:string -> string -> page -> t -> t
 
+  (** An address that the server answers in a way of its own, a form perhaps: a link there loads it. It stands before a {!page} that
+      would take it as well, as [/products/new] before [/products/:id]. *)
+  val elsewhere : string -> t -> t
+
   (** {2 Links} *)
 
   val path : t -> ('a, unit, string) format -> 'a

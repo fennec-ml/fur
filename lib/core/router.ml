@@ -8,7 +8,9 @@ module Platform = Fur_platform
 (* a page is just a component (unit -> render). Its route params come from the
    ambient `param` accessor, so pages and components have the SAME shape. *)
 type page = unit -> (unit -> vnode)
-type route = { pattern : Matcher.t; name : string; page : page }
+
+(* without a page the server answers there in a way of its own *)
+type route = { pattern : Matcher.t; name : string; page : page option }
 type t = { base : string; mutable routes : route list; not_found : page option;
            current : string signal; mutable cur_params : Matcher.params;
            search : (string * string) list signal;  (* the current URL's query, decoded *)
@@ -48,13 +50,18 @@ let is_missing rel = Data.seed missing_key = Some rel
 let mark_not_found () = (current ()).last_not_found <- true
 
 let page ?name pattern p t =
-  t.routes <- t.routes @ [ { pattern = Matcher.of_string pattern; name = Option.value name ~default:pattern; page = p } ];
+  t.routes <- t.routes @ [ { pattern = Matcher.of_string pattern; name = Option.value name ~default:pattern; page = Some p } ];
   t
 
-(* the first route that takes a relative path, and what stands in its holes *)
+let elsewhere pattern t =
+  t.routes <- t.routes @ [ { pattern = Matcher.of_string pattern; name = pattern; page = None } ];
+  t
+
+(* the page of the first route that takes a relative path, and what stands in its holes *)
 let route t rel =
   let names = Path.split rel in
-  List.find_map (fun r -> Option.map (fun params -> (r, params)) (Matcher.read r.pattern names)) t.routes
+  let found = List.find_map (fun r -> Option.map (fun params -> (r.page, params)) (Matcher.read r.pattern names)) t.routes in
+  Option.bind found (fun (page, params) -> Option.map (fun page -> (page, params)) page)
 
 let relativize base abs =
   if base = "" || base = "/" || not (Path.covers base abs) then abs
@@ -113,6 +120,10 @@ let%test "an app handles only its own routes: a server page on the same host is 
   (* only paths under the app's base: "/new" is not the tool's "/:pack" *)
   && (let tool = make ~base:"/p" () |> page "/:pack" dummy in
       handles tool "/p/sand" && (not (handles tool "/new")) && not (handles tool "/px/sand"))
+
+let%test "an address that the server answers by itself is no page of the app, though a pattern behind it would take it" =
+  let shop = make ~base:"/shop" () |> elsewhere "/products/new" |> page "/products/:id" (fun () () -> Markup.text "") in
+  (not (handles shop "/shop/products/new")) && handles shop "/shop/products/7"
 
 (* a query string → decoded pairs, like a form (see Url.parse) *)
 let parse_query = Url.parse
@@ -252,7 +263,7 @@ let outlet t : vnode =
   comp ~cid:"__router_outlet" (fun () -> fun () ->
     let rel = get t.current in
     match (if is_missing rel then None else route t rel) with
-    | Some (r, params) -> t.last_not_found <- false; t.cur_params <- params; comp ~cid:rel r.page
+    | Some (page, params) -> t.last_not_found <- false; t.cur_params <- params; comp ~cid:rel page
     (* the unmatched path binds as the tail, like a matched catch-all's: no leading slash *)
     | None -> t.last_not_found <- true; t.cur_params <- Option.get (Matcher.match_one ~pattern:"/*" rel);
       (match t.not_found with
