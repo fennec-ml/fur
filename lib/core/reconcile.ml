@@ -7,6 +7,7 @@
 open Reactive
 open Markup
 open Props
+module Table = Fur_platform.Table
 
 module type BACKEND = sig
   type node
@@ -80,22 +81,22 @@ let lis_mask (old_idx : int array) : bool array =
 module Make (B : BACKEND) = struct
   type melem = { tag : string; key : string option; node : B.node;
                  mutable attrs : attr list; mutable children : mounted list;
-                 handlers : (string, (unit -> unit) ref) Hashtbl.t }
+                 mutable handlers : (string * (unit -> unit) ref) list }
   and mcomp = { mcid : string; mckey : string option; mutable msub : mounted;
                 meff : reaction; cleanups : (unit -> unit) list ref;
                 mfeed : (Obj.t -> unit) option   (* the props cell's setter, if [make] has props *) }
   and mounted = MText of B.node | MElem of melem | MComp of mcomp
 
   let rec mnode = function MText n -> n | MElem e -> e.node | MComp mc -> mnode mc.msub
-  let ensure_handler handlers node ev f =
-    match Hashtbl.find_opt handlers ev with
-    | Some r -> r := f
-    | None -> let r = ref f in Hashtbl.replace handlers ev r; B.listen node ev r
+  (* an element listens once for each event, and calls what the last render gave *)
+  let handled node handlers ev f =
+    match List.assoc_opt ev handlers with
+    | Some r -> r := f; handlers
+    | None -> let r = ref f in B.listen node ev r; (ev, r) :: handlers
   let put_attr node handlers = function
-    | Attr ("value", v) -> B.set_prop node "value" v
-    | Attr ("checked", v) -> B.set_prop node "checked" v
-    | Attr (k, v) -> B.set_attr node k v
-    | Handler (ev, f) -> ensure_handler handlers node ev f
+    | Attr (("value" | "checked") as k, v) -> B.set_prop node k v; handlers
+    | Attr (k, v) -> B.set_attr node k v; handlers
+    | Handler (ev, f) -> handled node handlers ev f
   let key_of_m = function MElem e -> e.key | MComp mc -> mc.mckey | _ -> None
   let key_of_v = function Elem { key; _ } -> key | Comp (_, { ckey; _ }) -> ckey | _ -> None
   let has_key v = key_of_v v <> None
@@ -106,9 +107,7 @@ module Make (B : BACKEND) = struct
      re-rendering, a replaced child, hydration recovery — the flag is re-read from that DOM parent. *)
   let in_svg = ref false
   let under parent f =
-    let saved = !in_svg in
-    in_svg := B.svg_parent parent;
-    Fun.protect ~finally:(fun () -> in_svg := saved) f
+    Leaving.with_ref in_svg (B.svg_parent parent) f
 
   let rec create = function
     | Text s -> MText (B.create_text s)
@@ -121,12 +120,9 @@ module Make (B : BACKEND) = struct
     | Elem { tag; key; attrs; children; _ } ->
       let svg = !in_svg || tag = "svg" in
       let node = if svg then B.create_svg_element tag else B.create_element tag in
-      let handlers = Hashtbl.create 4 in
-      List.iter (put_attr node handlers) attrs;
-      let saved = !in_svg in
-      in_svg := svg && tag <> "foreignObject";
+      let handlers = List.fold_left (put_attr node) [] attrs in
       let children =
-        Fun.protect ~finally:(fun () -> in_svg := saved) (fun () ->
+        Leaving.with_ref in_svg (svg && tag <> "foreignObject") (fun () ->
             List.map (fun ch -> let m = create ch in B.append node (mnode m); m) (flatten children))
       in
       MElem { tag; key; node; attrs; children; handlers }
@@ -139,9 +135,7 @@ module Make (B : BACKEND) = struct
     (* the slot {!props} fills with this instance's props-cell setter (a [make] without props leaves
        it empty); same cid ⇒ same [make] ⇒ same props type, which is what makes the setter sound *)
     let slot = ref None in
-    let saved_slot = !feed_slot in
-    feed_slot := Some slot;
-    let render = Fun.protect ~finally:(fun () -> feed_slot := saved_slot) c.setup in
+    let render = Leaving.with_ref feed_slot (Some slot) c.setup in
     let sub = ref (`R (render, None)) in
     (* the enclosing mcomp, once built — the re-render effect must write the fresh mounted BACK into
        it (not only into [sub]): [mnode]/[unmount]/keyed moves all read [mcomp.msub], and a re-render
@@ -188,8 +182,7 @@ module Make (B : BACKEND) = struct
       (* tag must match; otherwise adopt-in-place would corrupt the tree on the first patch *)
       if B.node_tag dom <> Some (String.lowercase_ascii tag) then hydrate_recover dom v
       else begin
-        let handlers = Hashtbl.create 4 in
-        List.iter (function Handler (ev, f) -> ensure_handler handlers dom ev f | Attr _ -> ()) attrs;
+        let handlers = List.fold_left (fun handlers -> function Handler (ev, f) -> handled dom handlers ev f | Attr _ -> handlers) [] attrs in
         let children = List.mapi (fun i ch ->
           match B.child dom i with
           | Some d -> hydrate d ch
@@ -207,7 +200,7 @@ module Make (B : BACKEND) = struct
       | Attr ("value", v) -> if B.get_prop e.node "value" <> v then B.set_prop e.node "value" v
       | Attr ("checked", v) -> B.set_prop e.node "checked" v
       | Attr (k, v) -> if B.get_attr e.node k <> Some v then B.set_attr e.node k v
-      | Handler (ev, f) -> ensure_handler e.handlers e.node ev f) new_attrs;
+      | Handler (ev, f) -> e.handlers <- handled e.node e.handlers ev f) new_attrs;
     List.iter (function
       | Attr (k, _) when not (List.exists (function Attr (k2, _) -> k2 = k | _ -> false) new_attrs) ->
         (* [checked]/[value] are live DOM PROPERTIES, not plain attributes: removeAttribute never clears
@@ -225,10 +218,7 @@ module Make (B : BACKEND) = struct
     | MComp mc, Comp (_, c) when mc.mcid = c.cid && mc.mckey = c.ckey ->
       (* kept: no second setup — but the parent re-described it, so feed it the new props *)
       (match mc.mfeed with
-       | Some deliver ->
-         let saved = !feeding in
-         feeding := Some deliver;
-         Fun.protect ~finally:(fun () -> feeding := saved) (fun () -> let (_ : unit -> vnode) = c.setup () in ())
+       | Some deliver -> Leaving.with_ref feeding (Some deliver) (fun () -> let (_ : unit -> vnode) = c.setup () in ())
        | None -> ());
       m
     | _ -> unmount m; let m' = under parent (fun () -> create vnode) in B.replace parent (mnode m') (mnode m); m'
@@ -251,9 +241,10 @@ module Make (B : BACKEND) = struct
       List.map (fun x -> match key_of x with Some k -> k | None -> let i = !u in incr u; "\000" ^ string_of_int i) l
     in
     (* index olds by identity -> (mounted, old position) *)
-    let map = Hashtbl.create 16 in
-    List.iteri (fun i (k, m) -> Hashtbl.replace map k (m, i)) (List.combine (identities key_of_m olds) olds);
-    let used = Hashtbl.create 16 in
+    let map = Table.create () in
+    List.iteri (fun i (k, m) -> Table.set map k (m, i)) (List.combine (identities key_of_m olds) olds);
+    let used = Table.create () in
+    let is_used k = Option.is_some (Table.find used k) in
     let ids = Array.of_list (identities key_of_v news) in
     let news = Array.of_list news in
     let n = Array.length news in
@@ -261,14 +252,14 @@ module Make (B : BACKEND) = struct
     let old_idx = Array.make n (-1) in     (* previous position of each new child, -1 if fresh *)
     Array.iteri (fun i vn ->
         let k = ids.(i) in
-        match Hashtbl.find_opt map k with
-        | Some (m, oi) when not (Hashtbl.mem used k) ->
-          Hashtbl.replace used k ();
+        match Table.find map k with
+        | Some (m, oi) when not (is_used k) ->
+          Table.set used k ();
           result.(i) <- reconcile ~parent m vn;
           old_idx.(i) <- oi
         | _ -> result.(i) <- create vn (* fresh: old_idx stays -1 *)) news;
     (* remove the olds that no longer appear *)
-    List.iter2 (fun k m -> if not (Hashtbl.mem used k) then begin unmount m; B.remove parent (mnode m) end)
+    List.iter2 (fun k m -> if not (is_used k) then begin unmount m; B.remove parent (mnode m) end)
       (identities key_of_m olds) olds;
     (* place into final order with MINIMAL moves: nodes whose old positions already form an
        increasing run (the LIS) are in correct relative order and stay put; everything else —

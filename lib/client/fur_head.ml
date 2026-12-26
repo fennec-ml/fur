@@ -1,66 +1,49 @@
-(* Client-side head reconciler. Reads Fur.Head.sources (reactive) and patches
-   document.head to match the resolved tag set, keyed by data-fh.
+(* The head of the page follows what its components say of it. The server has marked every tag with its key, and the first run finds them all
+   by these: so nothing flickers, no title is there twice, and no script runs again. *)
 
-   Hydration-safe: it SEEDS its key->element map from the SSR'd [data-fh] tags
-   already in the head. Because the resolve is isomorphic, the desired set on the
-   first run equals what SSR emitted, so every tag is found in the seed and merely
-   patched in place (a no-op) — no flicker, no duplicate <title>, no <script> re-run.
-   When a signal later changes, the effect re-runs and add/patch/removes diff-style. *)
-open Js_of_ocaml
 open Fur
+open Fur_js
+
+let mark = "data-fh"
 
 let start () =
-  let head = Dom_html.document##.head in
-  let root = Dom_html.document##.documentElement in
-  (* the document's own <html lang> (the SSR'd one), restored when no page declares a language *)
-  let initial_lang = Js.Opt.case (root##getAttribute (Js.string "lang")) (fun () -> None) (fun l -> Some (Js.to_string l)) in
-  let current : (string, Dom_html.element Js.t) Hashtbl.t = Hashtbl.create 16 in
-  (* seed from SSR-emitted managed tags *)
-  let existing = head##querySelectorAll (Js.string "[data-fh]") in
-  for i = 0 to existing##.length - 1 do
-    let el : Dom_html.element Js.t = Js.Unsafe.coerce (Js.Opt.get (existing##item i) (fun () -> assert false)) in
-    let k = Js.to_string (Js.Opt.get (el##getAttribute (Js.string "data-fh")) (fun () -> Js.string "")) in
-    if k <> "" then Hashtbl.replace current k el
+  let head = get document "head" and html = get document "documentElement" in
+  (* the language of the document itself, for pages that say none *)
+  let language = attribute html "lang" in
+  let there_now : Fur_js.t Fur_platform.Table.t = Fur_platform.Table.create () in
+  let marked = call head "querySelectorAll" [| text ("[" ^ mark ^ "]") |] in
+  for i = 0 to int_of_float (to_number (get marked "length")) - 1 do
+    let element = call marked "item" [| number (float_of_int i) |] in
+    Option.iter (fun key -> if key <> "" then Fur_platform.Table.set there_now key element) (attribute element mark)
   done;
-  let set_attrs el a = List.iter (fun (k, v) -> el##setAttribute (Js.string k) (Js.string v)) a in
-  let mk key (t : Head.tag) =
-    let el =
-      match t with
-      | Head.Title s -> let e = Dom_html.document##createElement (Js.string "title") in e##.textContent := Js.some (Js.string s); e
-      | Head.Meta a -> let e = Dom_html.document##createElement (Js.string "meta") in set_attrs e a; e
-      | Head.Link a -> let e = Dom_html.document##createElement (Js.string "link") in set_attrs e a; e
-      | Head.Script (a, b) -> let e = Dom_html.document##createElement (Js.string "script") in set_attrs e a; e##.textContent := Js.some (Js.string b); e
-      | Head.Json_ld j -> let e = Dom_html.document##createElement (Js.string "script") in e##setAttribute (Js.string "type") (Js.string "application/ld+json"); e##.textContent := Js.some (Js.string j); e
-      | Head.Lang _ -> invalid_arg "Fur_head: a language is not a head element" (* split off below *)
-    in
-    el##setAttribute (Js.string "data-fh") (Js.string key);
-    el
+  let write element (tag : Head.tag) =
+    let attributes = List.iter (fun (name, v) -> set_attribute element name v) and body s = set element "textContent" (text s) in
+    match tag with
+    | Title s -> body s
+    | Meta all | Link all -> attributes all
+    | Script (all, s) -> attributes all; body s
+    | Json_ld s -> set_attribute element "type" "application/ld+json"; body s
+    | Lang _ -> ()
   in
-  let patch el (t : Head.tag) =
-    match t with
-    | Head.Title s -> el##.textContent := Js.some (Js.string s)
-    | Head.Meta a | Head.Link a -> set_attrs el a
-    | Head.Script (a, b) -> set_attrs el a; el##.textContent := Js.some (Js.string b)
-    | Head.Json_ld j -> el##.textContent := Js.some (Js.string j)
-    | Head.Lang _ -> ()
+  let add key (tag : Head.tag) =
+    let name = match tag with Title _ -> "title" | Meta _ -> "meta" | Link _ -> "link" | Script _ | Json_ld _ | Lang _ -> "script" in
+    let element = call document "createElement" [| text name |] in
+    write element tag;
+    set_attribute element mark key;
+    ignore (call head "appendChild" [| element |]);
+    Fur_platform.Table.set there_now key element
   in
-  (* the head-sync watch lives for the page's lifetime — its dispose thunk is deliberately dropped *)
-  let (_ : unit -> unit) = Fur.watch (fun () ->
-      let resolved = Head.resolve (get (Head.sources ())) in  (* subscribes to the registry *)
-      (* the language goes on <html>, every other tag into <head> *)
-      let lang = List.find_map (function Head.Lang l -> Some l | _ -> None) resolved in
-      (match (lang, initial_lang) with
-       | Some l, _ | None, Some l -> root##setAttribute (Js.string "lang") (Js.string l)
-       | None, None -> root##removeAttribute (Js.string "lang"));
-      let desired = List.filter (function Head.Lang _ -> false | _ -> true) resolved in
-      let keyed = List.map (fun t -> (Head.tag_key t, t)) desired in
-      let wanted = List.map fst keyed in
-      List.iter (fun (k, t) ->
-          match Hashtbl.find_opt current k with
-          | Some el -> patch el t
-          | None -> let el = mk k t in Dom.appendChild head el; Hashtbl.replace current k el)
-        keyed;
-      let stale = Hashtbl.fold (fun k el acc -> if List.mem k wanted then acc else (k, el) :: acc) current [] in
-      List.iter (fun (k, el) -> (try Dom.removeChild head el with _ -> ()); Hashtbl.remove current k) stale)
+  (* as long as the page is there *)
+  let (_stop : unit -> unit) =
+    Fur.watch (fun () ->
+        let languages, tags = List.partition (function Head.Lang _ -> true | _ -> false) (Head.resolve (Fur.get (Head.sources ()))) in
+        (match (languages, language) with
+        | Lang l :: _, _ | _, Some l -> set_attribute html "lang" l
+        | _, None -> remove_attribute html "lang");
+        let tags = List.map (fun tag -> (Head.tag_key tag, tag)) tags in
+        List.iter (fun (key, tag) -> match Fur_platform.Table.find there_now key with Some element -> write element tag | None -> add key tag) tags;
+        let gone = ref [] in
+        Fur_platform.Table.iter (fun key element -> if not (List.mem_assoc key tags) then gone := (key, element) :: !gone) there_now;
+        List.iter (fun (key, element) -> ignore (call element "remove" [||]); Fur_platform.Table.remove there_now key) !gone)
   in
   ()

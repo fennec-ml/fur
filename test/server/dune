@@ -3,6 +3,6 @@
 (test
  (name test_at_the_same_time)
  (package fur)
- (libraries fur fur.server eio eio_main hunt.unit)
+ (libraries fur fur.platform fur.server eio eio_main hunt.unit)
  (preprocess
   (pps hunt.ppx)))

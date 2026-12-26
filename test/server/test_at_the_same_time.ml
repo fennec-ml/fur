@@ -1,5 +1,9 @@
 let%test_unit "two fibers that take turns see what is theirs, and nobody else does" =
-  let seeds () = List.of_seq (Hashtbl.to_seq (Fur.Data.seed_table ())) in
+  let seeds () =
+    let all = ref [] in
+    Fur_platform.Table.iter (fun key text -> all := (key, text) :: !all) (Fur_platform.seed_table ());
+    !all
+  in
   Eio_main.run @@ fun _ ->
   let render value () =
     Fur.Data.with_context @@ fun () ->

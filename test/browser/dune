@@ -1,0 +1,28 @@
+; An app in a real browser: what the server has rendered comes to life. Without a Chrome on the machine these are skipped.
+
+(library
+ (name den)
+ (package fur)
+ (wrapped false)
+ (modules den)
+ (libraries fur)
+ (flags
+  (:standard -open Fur))
+ (preprocess
+  (pps fur.ppx)))
+
+(executables
+ (names app islands)
+ (modules app islands)
+ (modes js)
+ (libraries den fur fur.client))
+
+(library
+ (name browser_tests)
+ (package fur)
+ (modules browser_test)
+ (libraries den fur fur.server hunt)
+ (inline_tests
+  (deps app.bc.js islands.bc.js))
+ (preprocess
+  (pps hunt.ppx)))

@@ -1,0 +1,85 @@
+open Hunt.Browser
+
+let () = optional ()
+
+let read file = In_channel.with_open_bin file In_channel.input_all
+let script file = Hunt.Stub.reply ~headers:[ ("Content-Type", "text/javascript") ] (read file)
+let asked_for_weather = Atomic.make 0
+
+let site =
+  Hunt.Stub.http () ~handler:(fun request ->
+      match request.path with
+      | "/_apps/den/main.js" -> script "app.bc.js"
+      | "/_apps/fur_islands/main.js" -> script "islands.bc.js"
+      | "/api/weather" -> Hunt.Stub.reply (if Atomic.fetch_and_add asked_for_weather 1 = 0 then "rain" else "more rain")
+      | path -> (
+        let target = match request.query with [] -> path | query -> path ^ "?" ^ String.concat "&" (List.map (fun (k, v) -> k ^ "=" ^ v) query) in
+        match Fur_ssr.handler ~source:(fun _ -> Some "sun") ~mounts:Den.mounts target with
+        | None -> Hunt.Stub.reply ~status:404 ""
+        | Some page -> (
+          match page () with
+          | `Html (status, html) -> Hunt.Stub.reply ~status ~headers:[ ("Content-Type", "text/html; charset=utf-8") ] html
+          | `Json (status, text) | `Text (status, text) -> Hunt.Stub.reply ~status text)))
+
+let () = Hunt.app (Hunt.App.at (Hunt.Stub.url site))
+let alive = wait_for "window.__fur_hydrated === true"
+
+(* what the server has sent gets a mark before anything runs, so nothing of it can have been made anew *)
+let kept = before_load "addEventListener('DOMContentLoaded', () => document.querySelectorAll('main *').forEach(e => e.fromServer = true))"
+
+let all_from_server = expect_js ~descr:"everything is what the server has sent" "[...document.querySelectorAll('main *')].every(e => e.fromServer)"
+
+let%browser "the page of the server comes to life, and nothing of it is made anew" = fun page ->
+  page |> kept |> goto "/" |> alive |> all_from_server
+  |> expect_text_is "#weather" "sun" |> expect_text_is "#count" "3"
+  |> click "#more" |> click "#more" |> click "#less" |> expect_text_is "#count" "4"
+  |> all_from_server |> expect_no_errors |> ignore
+
+let%browser "data comes with the page, and anew when it is asked for" = fun page ->
+  page |> goto "/" |> alive |> expect_text_is "#weather" "sun" |> click "#again" |> expect_text "#weather" "rain" |> expect_no_errors |> ignore
+
+let%browser "a box follows the signal, and the signal the box" = fun page ->
+  page |> goto "/" |> alive |> check "#dark" |> expect_text_is "#mode" "dark" |> click "#light" |> expect_unchecked "#dark"
+  |> expect_text_is "#mode" "light" |> ignore
+
+let%browser "keys are for the page, unless somebody is typing" = fun page ->
+  page |> goto "/" |> alive |> press "body" "g" |> expect_text_is "#pressed" "g" |> press "body" "/" |> expect_focused "#search"
+  |> type_text "#search" "x" |> expect_value "#search" "x" |> expect_text_is "#pressed" "/" |> press "#search" "Escape"
+  |> expect_text_is "#pressed" "Escape" |> ignore
+
+let%browser "what a browser remembers, copies and counts" = fun page ->
+  page |> at_time "2026-12-31T23:59" |> goto "/" |> alive |> expect_text_is "#visits" "1" |> reload |> alive |> expect_text_is "#visits" "2" |> click "#copy"
+  |> expect_text_is "#copied" "copied" |> ignore;
+  Hunt_unit.check_eq "clipboard" ~expected:"a fox" ~got:(read_clipboard page);
+  page |> advance 120. |> expect_text_is "#minutes" "2" |> ignore
+
+let%browser "a list keeps the elements of what is still in it" = fun page ->
+  page |> goto "/foxes" |> alive |> fill "li:has-text(\"Bo\") .note" "sleeps" |> click "#turn"
+  |> expect_texts "li b" [ "Dag"; "Cleo"; "Bo"; "Ada" ]
+  |> expect_value "li:has-text(\"Bo\") .note" "sleeps"
+  |> click "li:has-text(\"Dag\") .gone" |> click "#first-last"
+  |> expect_texts "li b" [ "Bo"; "Ada"; "Cleo" ]
+  |> expect_value "li:has-text(\"Bo\") .note" "sleeps"
+  |> fill "#name" "Ede" |> press "#name" "Enter"
+  |> expect_texts "li b" [ "Bo"; "Ada"; "Cleo"; "Ede" ]
+  |> expect_value "#name" "" |> expect_no_errors |> ignore
+
+let%browser "links are followed without loading a page, and back again" = fun page ->
+  page |> goto "/" |> alive |> eval "window.sameDocument = true" |> click "#to-ada" |> expect_url_is "/foxes/ada?from=menu"
+  |> expect_text_is "h1" "ada" |> expect_text_is "#where" "/foxes/ada from menu"
+  |> expect_js "document.title === 'Fox ada' && document.documentElement.lang === 'de'"
+  |> click "#more" |> expect_text_is "#count" "2" |> back |> expect_text_is "#count" "3"
+  |> expect_js "document.title === 'The den' && document.documentElement.lang === 'en'"
+  |> expect_js "document.querySelectorAll('title').length === 1 && window.sameDocument" |> expect_no_errors |> ignore
+
+let%browser "nobody at an address" = fun page ->
+  page |> goto "/foxes/nobody" |> expect_text_is "#missing" "nobody is here" |> alive |> expect_text_is "#missing" "nobody is here" |> ignore
+
+let%browser "what is added to a drawing is drawn" = fun page ->
+  page |> goto "/chart" |> alive |> click "#bar"
+  |> expect_js "[...document.querySelectorAll('rect')].map(r => r.getBoundingClientRect().height).join() === '10,30,50'" |> ignore
+
+let%browser "a page that is still, but for its islands" = fun page ->
+  page |> goto "/paper" |> alive |> click ".greeter button >> text=Ada" |> click "text=Bo" |> click "text=Bo"
+  |> expect_texts ".greeter output" [ "1"; "0"; "2" ]
+  |> expect_js "document.querySelectorAll('script[src]').length === 1" |> ignore

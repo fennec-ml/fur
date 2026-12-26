@@ -42,10 +42,13 @@ let int_text : int -> string =
 
 let%test "an int, too" = List.for_all (fun n -> int_text n = string_of_int n) [ 0; 9; 10; 99; 100; 12345; -1; -120; max_int; min_int ]
 
+(* what Printf has for a float, without the rest of it *)
+external print_float : string -> float -> string = "caml_format_float"
+
 (* a number as markup writes it: 3 → "3", 2.5 → "2.5", 3. → "3" (never OCaml's "3."), nan/inf as JS *)
 let number_text (f : float) =
   if Float.is_integer f && Float.abs f < 1e15 then
-    if Float.abs f < 1e9 then int_text (int_of_float f) (* an int of the browser has 32 bits *) else Printf.sprintf "%.0f" f
+    if Float.abs f < 1e9 then int_text (int_of_float f) (* an int of the browser has 32 bits *) else print_float "%.0f" f
   else if Float.is_nan f then "NaN"
   else if f = Float.infinity then "Infinity"
   else if f = Float.neg_infinity then "-Infinity"
@@ -59,7 +62,7 @@ let number_text (f : float) =
       let d = int_text d in
       String.concat "" [ (if f < 0. then "-" else ""); int_text (n / 1000); "."; String.make (digits - String.length d) '0'; d ]
     end
-    else Printf.sprintf "%.12g" f
+    else print_float "%.12g" f
 
 let%test "a number as markup has it" =
   List.map number_text [ 3.; -0.; 1e9; 123456789012.; -4. ] = [ "3"; "0"; "1000000000"; "123456789012"; "-4" ]
@@ -246,10 +249,10 @@ let html_into b (style : (tag:string -> attrs:(string * string) list -> string o
 
 (* A page is written into the buffer of the page before on this domain, which has grown to its size: nothing is copied while it grows, and
    the GC has less to do. It is taken away meanwhile, since a page may render another one within. A huge one is not kept. *)
-let paper : Buffer.t option ref Domain.DLS.key = Domain.DLS.new_key (fun () -> ref None)
+let paper : Buffer.t option ref Fur_platform.own = Fur_platform.own (fun () -> ref None)
 
 let written write =
-  let paper = Domain.DLS.get paper in
+  let paper = Fur_platform.mine paper in
   let b = match !paper with Some b -> paper := None; b | None -> Buffer.create 4096 in
   write b;
   let html = Buffer.contents b in

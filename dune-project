@@ -38,9 +38,7 @@
    (>= 5.2))
   (eio
    (>= 1.2))
-  (js_of_ocaml
-   (>= 6.3.2))
-  (js_of_ocaml-ppx
+  (js_of_ocaml-compiler
    (>= 6.3.2))
   (menhir
    (and (>= 20210419) :build))

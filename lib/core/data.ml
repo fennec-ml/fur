@@ -34,7 +34,9 @@ type 'a t = { st : 'a state signal; key : string; decode : string -> 'a; fallbac
    native server (so simultaneous SSR requests never share a table), a single global on the browser
    / outside an Eio run. [with_context] establishes a fresh per-request context (the SSR driver
    wraps each concurrent render in it). This keeps the resource/value/refetch API identical. *)
-let seed_table () = Platform.seed_table ()
+module Table = Platform.Table
+
+let seed key = Table.find (Platform.seed_table ()) key
 
 (* what was asked for in this context before anybody rendered: by the function that makes the view *)
 let early : (string * (string -> unit)) list Per_render.key = Per_render.key ()
@@ -46,10 +48,11 @@ let with_context f =
         let scope : (unit -> unit) list ref = ref [] in
         Platform.slot_set render_scope_slot (Obj.repr scope);
         Platform.set_data_source (fun key tell -> Per_render.set early ((key, tell) :: Option.value (Per_render.get early) ~default:[]));
-        Fun.protect f ~finally:(fun () ->
+        Leaving.always (fun () ->
             (* newest first, as an unmount runs them; one failing cleanup never skips the rest *)
             List.iter (fun g -> try g () with _ -> ()) !scope;
             scope := [])
+          f
       end)
 
 let%test "Per_render: each render has its own value — one request never sees another's" =
@@ -85,7 +88,7 @@ let%test "a render's cleanups run even when it raises, and one failing cleanup n
    with Failure _ -> ());
   List.rev !ran = [ "last"; "first" ]
 
-let put_seed k v = Hashtbl.replace (seed_table ()) k v
+let put_seed k v = Table.set (Platform.seed_table ()) k v
 
 let%test "a render's context is its own: nothing it seeds or sets outlives it, and a nested one restores the outer" =
   let k : string Per_render.key = Per_render.key () in
@@ -93,15 +96,14 @@ let%test "a render's context is its own: nothing it seeds or sets outlives it, a
       Per_render.set k "outer";
       put_seed "page" "1";
       let inner = with_context (fun () -> Per_render.set k "inner"; put_seed "page" "2"; Per_render.get k) in
-      inner = Some "inner" && Per_render.get k = Some "outer" && Hashtbl.find_opt (seed_table ()) "page" = Some "1")
+      inner = Some "inner" && Per_render.get k = Some "outer" && seed "page" = Some "1")
   && with_context (fun () -> Per_render.get k = None)
 
 let take_seed k =
-  let s = seed_table () in
-  match Hashtbl.find_opt s k with
-  | None -> None
-  | Some v -> if !is_browser then Hashtbl.remove s k; Some v  (* client consumes; server keeps for pass 2 + embed *)
-let clear_seed () = Hashtbl.clear (seed_table ())
+  let text = seed k in
+  if !is_browser then Table.remove (Platform.seed_table ()) k;
+  text  (* client consumes; server keeps for pass 2 + embed *)
+let clear_seed () = Table.clear (Platform.seed_table ())
 
 (* platform SOURCE: deliver a key's raw payload to a continuation. Default no-op
    (overridden by the server driver / the client fetch binding via [set_source]). *)
@@ -140,7 +142,7 @@ end
 
 type fetcher = { is_json : bool; run : unit -> string }
 
-let fetchers : (string, fetcher) Hashtbl.t Per_render.key = Per_render.key ()
+let fetchers : fetcher Table.t Per_render.key = Per_render.key ()
 
 (* As with every resource the key is the address: here of the page that is open, with this in its query. *)
 let parameter = "fur-data="
@@ -166,25 +168,25 @@ let%test "a page that is asked for one of its values: which one, and the address
 
 let fetch key =
   let given { is_json; run } =
-    if not (Hashtbl.mem (seed_table ()) key) then put_seed key (run ());
-    let text = Hashtbl.find (seed_table ()) key in
+    let text = match seed key with Some text -> text | None -> let text = run () in put_seed key text; text in
     if is_json then `Json text else `Text text
   in
-  Option.bind (Per_render.get fetchers) (fun all -> Option.map given (Hashtbl.find_opt all key))
+  Option.bind (Per_render.get fetchers) (fun all -> Option.map given (Table.find all key))
 
 (* What was asked for in one pass is fetched before the next one, and the pass that asks for nothing new is the page. *)
 let rendered ?(source = fun _ -> None) ?(same = false) render =
-  let asked_for = ref (if same then Option.value (Per_render.get early) ~default:[] else []) and tried = Hashtbl.create 8 in
+  let asked_for = ref (if same then Option.value (Per_render.get early) ~default:[] else []) and tried = Table.create () in
+  let is_tried key = Option.is_some (Table.find tried key) in
   let before = Platform.data_source () in
   set_source (fun key tell ->
-      if (not (Hashtbl.mem tried key)) && (same || not (List.mem_assoc key !asked_for)) then
+      if (not (is_tried key)) && (same || not (List.mem_assoc key !asked_for)) then
         asked_for := (key, if same then tell else ignore) :: !asked_for);
   let give (key, tell) =
-    if not (Hashtbl.mem tried key) then begin
-      Hashtbl.replace tried key ();
+    if not (is_tried key) then begin
+      Table.set tried key ();
       if fetch key = None then Option.iter (put_seed key) (source key)
     end;
-    Option.iter tell (Hashtbl.find_opt (seed_table ()) key)
+    Option.iter tell (seed key)
   in
   let rec passes n =
     let html = render () in
@@ -193,7 +195,7 @@ let rendered ?(source = fun _ -> None) ?(same = false) render =
     | _ when n > 16 -> html
     | batch -> asked_for := []; List.iter give batch; passes (n + 1)
   in
-  Fun.protect ~finally:(fun () -> set_source before) (fun () -> passes 0)
+  Leaving.always (fun () -> set_source before) (fun () -> passes 0)
 
 let answer key =
   match fetch key with
@@ -209,7 +211,7 @@ let declare name fetcher =
         ("fur: the server's fetcher of " ^ name ^ " is in the browser's bundle, with everything it uses. Write it in a \
           component of web/, whose copy for the browser is made without it")
   | _, None -> () (* outside of a render there is no page that could have it *)
-  | _, Some _ -> Hashtbl.replace (Per_render.get_or fetchers (fun () -> Hashtbl.create 8)) (local_key name) fetcher
+  | _, Some _ -> Table.set (Per_render.get_or fetchers Table.create) (local_key name) fetcher
 
 let local_client name ~(fallback : string) : string t = string (local_key name) ~fallback ()
 let model_local_client json name ~(fallback : 'a) : 'a t = model json (local_key name) ~fallback ()
@@ -276,12 +278,13 @@ let js_string_into b s =
 
 (* serialize the data context to a <script>-safe JS assignment *)
 let to_script () =
-  let seeds = seed_table () in
+  let seeds = Platform.seed_table () and size = ref 32 in
   let quoted text = String.length text * 3 / 2 in  (* JSON is full of quotes *)
-  let b = Buffer.create (Hashtbl.fold (fun key json size -> size + quoted key + quoted json + 8) seeds 32) in
+  Table.iter (fun key json -> size := !size + quoted key + quoted json + 8) seeds;
+  let b = Buffer.create !size in
   Buffer.add_string b "window.__FUR_DATA__={";
   let rest = ref false in
-  Hashtbl.iter (fun key json ->
+  Table.iter (fun key json ->
       if !rest then Buffer.add_char b ',';
       rest := true;
       js_string_into b key; Buffer.add_char b ':'; js_string_into b json) seeds;

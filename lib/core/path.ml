@@ -20,7 +20,11 @@ let decode ?(plus = '+') s =
     Buffer.contents b
   end
 
-let escape b c = Buffer.add_string b (Printf.sprintf "%%%02X" (Char.code c))
+let escape b c =
+  let digit n = Buffer.add_char b "0123456789ABCDEF".[n] in
+  Buffer.add_char b '%';
+  digit (Char.code c lsr 4);
+  digit (Char.code c land 15)
 
 let encode s =
   let b = Buffer.create (String.length s + 8) in

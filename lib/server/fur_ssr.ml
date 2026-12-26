@@ -47,12 +47,12 @@ let handler ?(styles = "") ?(head_extra = "") ?source ~(mounts : Fur.Mount.t lis
     Fur.Router.set_path router address;
     Option.iter
       (fun seeds ->
-        Hashtbl.iter (fun key text -> if String.starts_with ~prefix:"__fur_" key then Fur.Data.put_seed key text) seeds;
+        Fur_platform.Table.iter (fun key text -> if String.starts_with ~prefix:"__fur_" key then Fur.Data.put_seed key text) seeds;
         Fur.Router.render_missing router)
       instead_of;
     let render_root = m.root () in
     match (Fur.Data.rendered ?source (fun () -> Fur.to_html (render_root ())), wanted) with
-    | exception Fur.Missing when instead_of = None -> page ~instead_of:(Fur.Data.seed_table ()) m
+    | exception Fur.Missing when instead_of = None -> page ~instead_of:(Fur_platform.seed_table ()) m
     | _, Some key -> Fur.Data.answer key
     | body, None ->
       let ctx = Fur.Doc.around ~head:head_extra ~styles ~script:(Fur.Mount.script m) body in

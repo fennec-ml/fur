@@ -1,0 +1,119 @@
+(* An app that wants everything a browser has to give, for browser_test.ml. The server renders it, and app.mlx takes it over. *)
+
+module Counter = struct
+  let make ~start () =
+    let count = signal start in
+    <p><button id="less" onClick={count -= 1}>−</button><output id="count">{!count}</output><button id="more" onClick={count += 1}>+</button></p>
+end
+
+module Foxes = struct
+  let make () =
+    let foxes = signal [ "Ada"; "Bo"; "Cleo"; "Dag" ] in
+    let name = signal "" in
+    let add () = if peek name <> "" then batch (fun () -> set foxes (peek foxes @ [ peek name ]); set name "") in
+    <section>
+      <form onSubmit={prevent_default (); add ()}>
+        <input id="name" value={!name} onInput={set name (target_value ())} />
+        <button id="add">Add</button>
+      </form>
+      <button id="turn" onClick={set foxes (List.rev (peek foxes))}>Turn</button>
+      <button id="first-last" onClick={match peek foxes with first :: rest -> set foxes (rest @ [ first ]) | [] -> ()}>First to last</button>
+      <ul>
+        {List.map (fun fox ->
+             <li key={fox}><b>{fox}</b><input class="note" /><button class="gone" onClick={set foxes (List.filter (( <> ) fox) (peek foxes))}>x</button></li>)
+           !foxes}
+      </ul>
+    </section>
+end
+
+module Home = struct
+  let make () =
+    Head.title "The den";
+    let weather = Data.string "/api/weather" ~fallback:"no idea" () in
+    let visits = signal 0 and dark = signal false and pressed = signal "" and seconds = signal 0 and copied = signal "" in
+    on_mount (fun () ->
+        let before = Option.bind (Browser.local_get "visits") int_of_string_opt in
+        set visits (Option.value before ~default:0 + 1);
+        Browser.local_set "visits" (string_of_int (peek visits)));
+    on_key (fun key -> set pressed key; if key = "/" then (prevent_default (); Browser.focus "#search"));
+    every 60. (fun () -> seconds += 1);
+    <div>
+      <Counter start=3 />
+      <p id="weather">{Data.value weather}</p>
+      <button id="again" onClick={Data.refetch weather}>Again</button>
+      <p id="visits">{!visits}</p>
+      <label><input type="checkbox" id="dark" checked={!dark} onChange={set dark (target_checked ())} />Dark</label>
+      <button id="light" onClick={set dark false}>Light</button>
+      <p id="mode">{if !dark then "dark" else "light"}</p>
+      <input id="search" />
+      <p id="pressed">{!pressed}</p>
+      <p id="minutes">{!seconds}</p>
+      <button id="copy" onClick={Browser.copy "a fox" (fun it_is_there -> set copied (if it_is_there then "copied" else "no"))}>Copy</button>
+      <p id="copied">{!copied}</p>
+    </div>
+end
+
+module Fox = struct
+  let make ~id () =
+    if id = "nobody" then raise Missing;
+    Head.title ("Fox " ^ id);
+    Head.lang "de";
+    <article><h1>{id}</h1><Counter start=1 /></article>
+end
+
+module Chart = struct
+  let make () =
+    let bars = signal [ 10; 30 ] in
+    <figure>
+      <svg width="200" height="100" viewBox="0 0 200 100">
+        {List.mapi (fun i tall -> <rect key={string_of_int i} x={float i *. 20.} y="0" width="15" height={float tall} />) !bars}
+      </svg>
+      <button id="bar" onClick={set bars (peek bars @ [ 50 ])}>One more</button>
+    </figure>
+end
+
+module Greeter = struct
+  let make name () =
+    let greeted = signal 0 in
+    <p class="greeter"><button onClick={greeted += 1}>{name}</button><output>{!greeted}</output></p>
+
+  let text = { Json.write = (fun s -> "\"" ^ s ^ "\""); read = (fun s -> if String.length s > 2 then Ok (String.sub s 1 (String.length s - 2)) else Error "too short") }
+  let island = Island.v "greeter.mlx" text make
+end
+
+let document (ctx : Doc.ctx) =
+  <html lang={Doc.lang ctx}>
+    {Doc.head ctx}
+    <body>
+      <a id="to-foxes" href="/foxes">Foxes</a>
+      <a id="to-ada" href="/foxes/ada?from=menu">Ada</a>
+      <a id="to-paper" href="/paper">Paper</a>
+      <div id="app">{Doc.outlet ctx}</div>
+      {Doc.scripts ctx}
+    </body>
+  </html>
+
+let app =
+  let page path view router = Router.page path view router in
+  { Mount.base = "";
+    root = (fun () () -> <main><p id="where">{pathname ()}{match query "from" with Some from -> " from " ^ from | None -> ""}</p>{outlet ()}</main>);
+    router =
+      Router.make ~not_found:(fun () () -> <p id="missing">nobody is here</p>) ()
+      |> page "/" (fun _ -> Home.make ())
+      |> page "/foxes" (fun _ -> Foxes.make ())
+      |> page "/foxes/:id" (fun _ -> Fox.make ~id:(Option.get (Router.param "id")) ())
+      |> page "/chart" (fun _ -> Chart.make ());
+    document;
+    app = "den";
+    static = false }
+
+(* the rest of its pages is HTML *)
+let paper =
+  { Mount.base = "/paper";
+    root = (fun () () -> <main>{Island.render Greeter.island "Ada"}{Island.render Greeter.island ""}<hr />{Island.render Greeter.island "Bo"}</main>);
+    router = Router.make ~base:"/paper" () |> Router.page "/" (fun _ () -> text "");
+    document;
+    app = "paper";
+    static = true }
+
+let mounts = [ app; paper ]

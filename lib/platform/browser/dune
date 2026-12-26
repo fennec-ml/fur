@@ -1,8 +1,8 @@
+; It stands on what js_of_ocaml links into every page anyway. Its library for the DOM would double the size of a small one.
+
 (library
  (name fur_platform_browser)
  (public_name fur.platform.browser)
  (implements fur_platform)
  (modes byte)
- (libraries js_of_ocaml)
- (preprocess
-  (pps js_of_ocaml-ppx)))
+ (libraries js_of_ocaml-compiler.runtime))

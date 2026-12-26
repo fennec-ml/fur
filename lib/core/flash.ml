@@ -29,7 +29,7 @@ let current s () =
     | None -> None
   end
   else
-    match Hashtbl.find_opt (Data.seed_table ()) s.seed with
+    match Data.seed s.seed with
     | Some m -> Some m
     | None -> (
       match !provider s.session_key with
@@ -44,7 +44,7 @@ let%test "flash: the server takes it once per render (seeding it), and a render 
   let pending = ref [ ("flash", "Saved"); ("alert", "Not possible") ] in
   set_provider (fun k -> let m = List.assoc_opt k !pending in pending := List.remove_assoc k !pending; m);
   let first = current notice () and again = current notice () and wrong = current alert () in
-  let seeded = Hashtbl.find_opt (Data.seed_table ()) seed_key = Some "Saved" in
+  let seeded = Data.seed seed_key = Some "Saved" in
   Data.clear_seed ();
   let next_page = current notice () and no_alert = current alert () in
   set_provider (fun _ -> None);

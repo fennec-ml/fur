@@ -1,180 +1,146 @@
-(* Browser platform: real js_of_ocaml implementations of the virtual interface. *)
-open Js_of_ocaml
+open Fur_js
 
-let target name =
-  match !Fur_dispatch.cur with
-  | None -> None
-  | Some e -> (try Some (Js.Unsafe.get (Js.Unsafe.get e (Js.string "target")) (Js.string name)) with _ -> None)
-let event_value () = match target "value" with Some v -> Js.to_string v | None -> ""
-let event_checked () = match target "checked" with Some v -> Js.to_bool v | None -> false
-let event_key () = match !Fur_dispatch.cur with
-  | Some e -> (try Js.to_string (Js.Unsafe.get e (Js.string "key")) with _ -> "") | None -> ""
-let event_number name =
-  match target name with Some v -> (try Js.float_of_number (Js.Unsafe.coerce v) with _ -> 0.) | None -> 0.
-let event_prevent_default () = match !Fur_dispatch.cur with
-  | Some e -> (try ignore (Js.Unsafe.meth_call e "preventDefault" [||]) with _ -> ()) | None -> ()
+let of_event name = match !event with Some e -> there (get e name) | None -> None
+let of_target name = Option.bind (of_event "target") (fun target -> there (get target name))
+let asked convert otherwise = function Some v -> convert v | None -> otherwise
+let event_value () = asked to_text "" (of_target "value")
+let event_checked () = asked to_bool false (of_target "checked")
+let event_key () = asked to_text "" (of_event "key")
+let event_number name = asked to_number 0. (of_target name)
+let event_prevent_default () = Option.iter (fun e -> ignore (call e "preventDefault" [||])) !event
 
-let data_transfer () =
-  match !Fur_dispatch.cur with
-  | None -> None
-  | Some e -> (try Js.Optdef.to_option (Js.Unsafe.get e (Js.string "dataTransfer")) with _ -> None)
-let event_drag_set v =
+let event_drag_set carried =
   Option.iter
-    (fun dt ->
-      (try Js.Unsafe.set dt (Js.string "effectAllowed") (Js.string "move") with _ -> ());
-      try ignore (Js.Unsafe.meth_call dt "setData" [| Js.Unsafe.inject (Js.string "text/plain"); Js.Unsafe.inject (Js.string v) |]) with _ -> ())
-    (data_transfer ())
-let event_drag_get () =
-  match data_transfer () with
-  | Some dt -> (try Js.to_string (Js.Unsafe.meth_call dt "getData" [| Js.Unsafe.inject (Js.string "text/plain") |]) with _ -> "")
-  | None -> ""
+    (fun transfer ->
+      set transfer "effectAllowed" (text "move");
+      ignore (call transfer "setData" [| text "text/plain"; text carried |]))
+    (of_event "dataTransfer")
 
-let location_assign url =
-  ignore (Js.Unsafe.meth_call (Js.Unsafe.get Dom_html.window (Js.string "location")) "assign" [| Js.Unsafe.inject (Js.string url) |])
-
-let local_get k =
-  Js.Optdef.case (Dom_html.window##.localStorage) (fun () -> None)
-    (fun s -> Js.Opt.case (s##getItem (Js.string k)) (fun () -> None) (fun v -> Some (Js.to_string v)))
-let local_set k v = Js.Optdef.iter (Dom_html.window##.localStorage) (fun s -> s##setItem (Js.string k) (Js.string v))
-let local_remove k = Js.Optdef.iter (Dom_html.window##.localStorage) (fun s -> s##removeItem (Js.string k))
-
-let on_keydown (f : unit -> unit) =
-  let doc = Js.Unsafe.inject Dom_html.document in
-  let h =
-    Js.Unsafe.inject
-      (Js.wrap_callback (fun e -> Fur_dispatch.set (Js.Unsafe.inject e); Fun.protect ~finally:Fur_dispatch.clear f))
-  in
-  ignore (Js.Unsafe.meth_call doc "addEventListener" [| Js.Unsafe.inject (Js.string "keydown"); h |]);
-  fun () -> ignore (Js.Unsafe.meth_call doc "removeEventListener" [| Js.Unsafe.inject (Js.string "keydown"); h |])
+let event_drag_get () = asked (fun transfer -> to_text (call transfer "getData" [| text "text/plain" |])) "" (of_event "dataTransfer")
 
 let event_in_field () =
-  match !Fur_dispatch.cur with
-  | None -> false
-  | Some e -> (
-    try
-      let t = Js.Unsafe.get e (Js.string "target") in
-      let tag = String.uppercase_ascii (Js.to_string (Js.Unsafe.get t (Js.string "tagName"))) in
-      tag = "INPUT" || tag = "TEXTAREA" || tag = "SELECT" || Js.to_bool (Js.Unsafe.get t (Js.string "isContentEditable"))
-    with _ -> false)
+  (match asked to_text "" (of_target "tagName") with "INPUT" | "TEXTAREA" | "SELECT" -> true | _ -> false)
+  || asked to_bool false (of_target "isContentEditable")
 
-let event_chord () =
-  match !Fur_dispatch.cur with
-  | None -> false
-  | Some e ->
-    let on k = try Js.to_bool (Js.Unsafe.get e (Js.string k)) with _ -> false in
-    on "ctrlKey" || on "metaKey" || on "altKey"
+let event_chord () = List.exists (fun key -> asked to_bool false (of_event key)) [ "ctrlKey"; "metaKey"; "altKey" ]
+let location_assign address = ignore (call (get window "location") "assign" [| text address |])
+let push_state address = ignore (call (get window "history") "pushState" [| null; text ""; text address |])
 
-let focus sel =
-  Js.Opt.iter (Dom_html.document##querySelector (Js.string sel)) (fun el ->
-      (try ignore (Js.Unsafe.meth_call el "focus" [||]) with _ -> ());
-      try ignore (Js.Unsafe.meth_call el "select" [||]) with _ -> ())
+(* Reading [localStorage] raises where the visitor does not allow any. *)
+let storage f otherwise = match there (get window "localStorage") with Some storage -> f storage | None | (exception _) -> otherwise
+let local_get name = storage (fun s -> Option.map to_text (there (call s "getItem" [| text name |]))) None
 
-let scroll_to sel top =
-  Js.Opt.iter (Dom_html.document##querySelector (Js.string sel)) (fun el ->
-      Js.Unsafe.set el (Js.string "scrollTop") (Js.number_of_float top))
+(* It raises when it is full, too. *)
+let local_set name value = storage (fun s -> try ignore (call s "setItem" [| text name; text value |]) with _ -> ()) ()
+let local_remove name = storage (fun s -> ignore (call s "removeItem" [| text name |])) ()
+let on_keydown f = listen document "keydown" (fun e -> handling e f)
 
-let push_state abs =
-  ignore (Js.Unsafe.meth_call (Js.Unsafe.get Dom_html.window (Js.string "history"))
-            "pushState" [| Js.Unsafe.inject Js.null; Js.Unsafe.inject (Js.string ""); Js.Unsafe.inject (Js.string abs) |])
+let focus selector =
+  Option.iter
+    (fun element ->
+      ignore (call element "focus" [||]);
+      if Option.is_some (there (get element "select")) then ignore (call element "select" [||]))
+    (find selector)
 
-(* microtask: batch an event handler's signal writes into one effect flush. queueMicrotask is
-   universally available in browsers + Node; fall back to a resolved-Promise .then(), and as a
-   last resort run synchronously (still correct, just unbatched). *)
-let schedule (f : unit -> unit) =
-  let cb = Js.Unsafe.inject (Js.wrap_callback f) in
-  let g = Js.Unsafe.global in
-  if Js.Optdef.test (Js.Unsafe.get g (Js.string "queueMicrotask")) then
-    ignore (Js.Unsafe.fun_call (Js.Unsafe.get g (Js.string "queueMicrotask")) [| cb |])
-  else if Js.Optdef.test (Js.Unsafe.get g (Js.string "Promise")) then
-    let p = Js.Unsafe.meth_call (Js.Unsafe.get g (Js.string "Promise")) "resolve" [||] in
-    ignore (Js.Unsafe.meth_call p "then" [| cb |])
-  else f ()
+let scroll_to selector top = Option.iter (fun element -> set element "scrollTop" (number top)) (find selector)
 
-(* per-request data context — one document, single-threaded, so a single global suffices *)
-let _seed : (string, string) Hashtbl.t = Hashtbl.create 16
-let _source : (string -> (string -> unit) -> unit) ref = ref (fun _ _ -> ())
-let _locals : (string, Obj.t) Hashtbl.t = Hashtbl.create 4
-let with_data_context f = f ()
-let seed_table () = _seed
-let data_source () = !_source
-let set_data_source s = _source := s
-let slot_get key = Hashtbl.find_opt _locals key
-let slot_set key o = Hashtbl.replace _locals key o
+let rect selector =
+  Option.map
+    (fun element ->
+      let r = call element "getBoundingClientRect" [||] in
+      let n name = to_number (get r name) in
+      (n "left", n "top", n "width", n "height"))
+    (find selector)
 
-(* a JS number IS an OCaml float under js_of_ocaml *)
-let now () : float = Js.Unsafe.meth_call (Js.Unsafe.get Js.Unsafe.global (Js.string "Date")) "now" [||] /. 1000.
+let viewport () = (to_number (get window "innerWidth"), to_number (get window "innerHeight"))
 
-let set_interval secs (f : unit -> unit) =
-  let g = Js.Unsafe.global in
-  let id =
-    Js.Unsafe.fun_call (Js.Unsafe.get g (Js.string "setInterval"))
-      [| Js.Unsafe.inject (Js.wrap_callback f); Js.Unsafe.inject (secs *. 1000.) |]
+(* A page that is not served over HTTPS has no [clipboard], and there is an older way: select a text that nobody sees, and copy. *)
+let clipboard_write copied tell =
+  let the_old_way () =
+    let field = call document "createElement" [| text "textarea" |] and body = get document "body" and before = there (get document "activeElement") in
+    set field "value" (text copied);
+    set_attribute field "style" "position:fixed;opacity:0";
+    ignore (call body "appendChild" [| field |]);
+    ignore (call field "select" [||]);
+    let copied = try to_bool (call document "execCommand" [| text "copy" |]) with _ -> false in
+    ignore (call body "removeChild" [| field |]);
+    Option.iter (fun element -> ignore (call element "focus" [||])) before;
+    tell copied
   in
-  fun () -> ignore (Js.Unsafe.fun_call (Js.Unsafe.get g (Js.string "clearInterval")) [| Js.Unsafe.inject id |])
+  match there (get (get window "navigator") "clipboard") with
+  | Some clipboard ->
+    let written = call clipboard "writeText" [| text copied |] in
+    ignore (call written "then" [| callback (fun _ -> tell true); callback (fun _ -> the_old_way ()) |])
+  | None -> the_old_way ()
 
-let set_timeout secs (f : unit -> unit) =
-  let id = Dom_html.window##setTimeout (Js.wrap_callback f) (Js.number_of_float (secs *. 1000.)) in
-  fun () -> Dom_html.window##clearTimeout id
+let save_image selector name =
+  Option.iter
+    (fun image ->
+      let width = get image "naturalWidth" and height = get image "naturalHeight" in
+      if to_bool (get image "complete") && to_number width > 0. then begin
+        let canvas = call document "createElement" [| text "canvas" |] in
+        set canvas "width" width;
+        set canvas "height" height;
+        ignore (call (call canvas "getContext" [| text "2d" |]) "drawImage" [| image; number 0.; number 0. |]);
+        let link = call document "createElement" [| text "a" |] in
+        set_attribute link "download" name;
+        set link "href" (call canvas "toDataURL" [||]);
+        ignore (call link "click" [||])
+      end)
+    (find selector)
 
-(* scroll + resize, coalesced to one call per animation frame (a scroll fires far more often than
-   the screen repaints); also once on the first frame, so a reader of the geometry starts right *)
-let on_frame_scroll (f : unit -> unit) =
-  let pending = ref None in
-  let request () =
-    if !pending = None then
-      pending := Some (Dom_html.window##requestAnimationFrame (Js.wrap_callback (fun _ -> pending := None; f ())))
+let now () = to_number (call (get window "Date") "now" [||]) /. 1000.
+
+let timer start stop secs f =
+  let id = call window start [| callback (fun _ -> f ()); number (secs *. 1000.) |] in
+  fun () -> ignore (call window stop [| id |])
+
+let set_interval = timer "setInterval" "clearInterval"
+let set_timeout = timer "setTimeout" "clearTimeout"
+
+let on_frame_scroll f =
+  let asked_for = ref None in
+  let ask () =
+    if Option.is_none !asked_for then asked_for := Some (call window "requestAnimationFrame" [| callback (fun _ -> asked_for := None; f ()) |])
   in
-  let listen ev = Dom_html.addEventListener Dom_html.window ev (Dom_html.handler (fun _ -> request (); Js._true)) Js._false in
-  let ids = [ listen Dom_html.Event.scroll; listen Dom_html.Event.resize ] in
-  request ();
+  let stop_scroll = listen window "scroll" (fun _ -> ask ()) and stop_resize = listen window "resize" (fun _ -> ask ()) in
+  ask ();
   fun () ->
-    List.iter Dom_html.removeEventListener ids;
-    Option.iter (fun id -> Dom_html.window##cancelAnimationFrame id) !pending;
-    pending := None
+    stop_scroll ();
+    stop_resize ();
+    Option.iter (fun id -> ignore (call window "cancelAnimationFrame" [| id |])) !asked_for;
+    asked_for := None
 
-let rect sel =
-  Js.Opt.case (Dom_html.document##querySelector (Js.string sel)) (fun () -> None) (fun el ->
-      let r = el##getBoundingClientRect in
-      let n v = Js.float_of_number v in
-      Some (n r##.left, n r##.top, n r##.right -. n r##.left, n r##.bottom -. n r##.top))
+let schedule f = ignore (call window "queueMicrotask" [| callback (fun _ -> f ()) |])
 
-let viewport () = (float Dom_html.window##.innerWidth, float Dom_html.window##.innerHeight)
+type 'a own = 'a
 
-let clipboard_write text (k : bool -> unit) =
-  let value = Js.string text in
-  (* the pre-Clipboard-API path: select an off-screen textarea and execCommand "copy"; focus returns
-     to where it was *)
-  let fallback () =
-    let doc = Dom_html.document in
-    let field = Dom_html.createTextarea doc and previous = doc##.activeElement in
-    field##.value := value;
-    field##.style##.position := Js.string "fixed";
-    field##.style##.opacity := Js.string "0";
-    Dom.appendChild doc##.body field;
-    field##select;
-    let ok = try Js.to_bool (Js.Unsafe.meth_call doc "execCommand" [| Js.Unsafe.inject (Js.string "copy") |]) with _ -> false in
-    Dom.removeChild doc##.body field;
-    Js.Opt.iter previous (fun el -> el##focus);
-    k ok
-  in
-  let clipboard = Js.Unsafe.get Dom_html.window##.navigator (Js.string "clipboard") in
-  if Js.Optdef.test clipboard then
-    let p = Js.Unsafe.meth_call clipboard "writeText" [| Js.Unsafe.inject value |] in
-    ignore
-      (Js.Unsafe.meth_call p "then"
-         [| Js.Unsafe.inject (Js.wrap_callback (fun _ -> k true)); Js.Unsafe.inject (Js.wrap_callback (fun _ -> fallback ())) |])
-  else fallback ()
+let own make = make ()
+let mine it = it
 
-let save_image sel filename =
-  Js.Opt.iter (Dom_html.document##querySelector (Js.string sel)) (fun el ->
-      Js.Opt.iter (Dom_html.CoerceTo.img el) (fun img ->
-          if Js.to_bool img##.complete && img##.naturalWidth > 0 then begin
-            let canvas = Dom_html.createCanvas Dom_html.document in
-            canvas##.width := img##.naturalWidth;
-            canvas##.height := img##.naturalHeight;
-            (canvas##getContext Dom_html._2d_)##drawImage img (Js.number_of_float 0.) (Js.number_of_float 0.);
-            let a = Dom_html.createA Dom_html.document in
-            a##setAttribute (Js.string "download") (Js.string filename);
-            a##.href := canvas##toDataURL;
-            a##click
-          end))
+module Table = struct
+  type 'a t = Fur_js.t
+
+  external of_value : 'a -> Fur_js.t = "%identity"
+  external to_value : Fur_js.t -> 'a = "%identity"
+
+  (* a text of OCaml has bytes, and as the key of a [Map] they stay what they are *)
+  let key = Jsoo_runtime.Js.bytestring
+  let map = get window "Map"
+  let create () = Jsoo_runtime.Js.new_obj map [||]
+  let find t name = Option.map to_value (there (call t "get" [| key name |]))
+  let set t name v = ignore (call t "set" [| key name; of_value v |])
+  let remove t name = ignore (call t "delete" [| key name |])
+  let clear t = ignore (call t "clear" [||])
+  let iter f t = ignore (call t "forEach" [| Obj.magic (Jsoo_runtime.Js.callback_with_arity 2 (fun v name -> f (Jsoo_runtime.Js.to_bytestring name) (to_value v))) |])
+end
+
+let seeds : string Table.t = Table.create ()
+let slots : Obj.t Table.t = Table.create ()
+let source = ref (fun _ _ -> ())
+let with_data_context f = f ()
+let seed_table () = seeds
+let data_source () = !source
+let set_data_source s = source := s
+let slot_get name = Table.find slots name
+let slot_set name value = Table.set slots name value

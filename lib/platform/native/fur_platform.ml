@@ -1,5 +1,5 @@
-(* Native (SSR) platform: everything inert. Handlers/browser code never run during
-   SSR, so these are unreachable in practice; they exist so the core links natively. *)
+(* A server renders a page once and handles no event of it. *)
+
 let event_value () = ""
 let event_checked () = false
 let event_key () = ""
@@ -17,55 +17,57 @@ let local_get _ = None
 let local_set _ _ = ()
 let local_remove _ = ()
 let push_state _ = ()
-(* native: no event loop — run the flush immediately so SSR / one-shot renders + the unit tests
-   keep their synchronous-after-[set] behavior *)
 let schedule f = f ()
 
-(* Per-request render context, FIBER-LOCAL on the concurrent server so simultaneous SSR renders never
-   share state. [seed]/[source] are the Data context; [locals] is a generic map for the core's
-   per-request singletons (the Head tag registry, the active Router) whose types live a layer up, so
-   they are stored type-erased ([Obj.t], cast back by their owner). Outside an Eio run (one-shot SSR /
-   tests) [Fiber.get] has no handler — caught + degraded to a reset process-global (single-threaded). *)
-type _data_ctx = {
-  seed : (string, string) Hashtbl.t;
+type 'a own = 'a Domain.DLS.key
+
+let own make = Domain.DLS.new_key make
+let mine = Domain.DLS.get
+
+module Table = struct
+  module By_name = Hashtbl.Make (struct
+    include String
+
+    let hash = Hashtbl.hash
+  end)
+
+  type 'a t = 'a By_name.t
+
+  let create () = By_name.create 8
+  let find = By_name.find_opt
+  let set = By_name.replace
+  let remove = By_name.remove
+  let clear = By_name.clear
+  let iter = By_name.iter
+end
+
+type context = {
+  seeds : string Table.t;
   mutable source : string -> (string -> unit) -> unit;
-  locals : (string, Obj.t) Hashtbl.t;
+  slots : Obj.t Table.t;
 }
 
-let _fresh () = { seed = Hashtbl.create 16; source = (fun _ _ -> ()); locals = Hashtbl.create 4 }
-let _data_key : _data_ctx Eio.Fiber.key = Eio.Fiber.create_key ()
-(* the fallback is per DOMAIN: renders outside an Eio run on several domains at once (a Domain pool
-   pre-rendering pages) each get their own, as fibers do on the server *)
-let _data_fallback_key = Domain.DLS.new_key (fun () -> ref (_fresh ()))
-let _data_fallback_ () = Domain.DLS.get _data_fallback_key
+let fresh () = { seeds = Table.create (); source = (fun _ _ -> ()); slots = Table.create () }
+let of_fiber : context Eio.Fiber.key = Eio.Fiber.create_key ()
+let of_core = own (fun () -> ref (fresh ()))
 
-let _data_current () =
-  (* outside an Eio run (one-shot SSR / tests) Fiber.get's effect is unhandled — catch ONLY that and
-     fall back to the global; any other exception is a real bug and must propagate, not be hidden *)
-  match (try Eio.Fiber.get _data_key with Stdlib.Effect.Unhandled _ -> None) with
-  | Some c -> c
-  | None -> !(_data_fallback_ ())
+(* Without Eio nobody handles the effect that asks for the fiber. Whatever else is raised is a mistake, and nobody hides it. *)
+let context () = match Eio.Fiber.get of_fiber with Some context -> context | None | (exception Stdlib.Effect.Unhandled _) -> !(mine of_core)
 
-(* Establish a fresh per-request context for [f]'s extent. In an Eio run -> a FIBER-LOCAL binding, so
-   simultaneous renders across fibers AND domains are isolated. Outside one (one-shot SSR / unit tests)
-   there is no fiber to bind -> the global fallback is swapped for a fresh context and RESTORED after
-   (single-threaded there): the same scoping as the fiber binding, so nothing a render seeds or sets
-   (its router, its per-render slots) outlives it, and a render nested in another leaves the outer intact. *)
 let with_data_context f =
-  let in_eio = try ignore (Eio.Fiber.get _data_key); true with Stdlib.Effect.Unhandled _ -> false in
-  if in_eio then Eio.Fiber.with_binding _data_key (_fresh ()) f
-  else begin
-    let _data_fallback = _data_fallback_ () in
-    let outer = !_data_fallback in
-    _data_fallback := _fresh ();
-    Fun.protect ~finally:(fun () -> _data_fallback := outer) f
-  end
+  match Eio.Fiber.get of_fiber with
+  | _ -> Eio.Fiber.with_binding of_fiber (fresh ()) f
+  | exception Stdlib.Effect.Unhandled _ ->
+    let here = mine of_core in
+    let outer = !here in
+    here := fresh ();
+    Fun.protect ~finally:(fun () -> here := outer) f
 
-let seed_table () = (_data_current ()).seed
-let data_source () = (_data_current ()).source
-let set_data_source s = (_data_current ()).source <- s
-let slot_get key = Hashtbl.find_opt (_data_current ()).locals key
-let slot_set key o = Hashtbl.replace (_data_current ()).locals key o
+let seed_table () = (context ()).seeds
+let data_source () = (context ()).source
+let set_data_source source = (context ()).source <- source
+let slot_get name = Table.find (context ()).slots name
+let slot_set name value = Table.set (context ()).slots name value
 
 let now () = Unix.gettimeofday ()
 

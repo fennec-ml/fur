@@ -104,8 +104,17 @@ let lang code = one (Tag.lang code)
 (* a content fingerprint for keys: rendered into the SSR head (data-fh) and recomputed in the
    browser, so it must agree native ↔ jsoo — [Hashtbl.seeded_hash] on a string is specified to (the
    stdlib's portable hash; jsoo's runtime mirrors it), and two seeds give 60 bits. (Digest/MD5 here
-   cost every client bundle the md5 runtime.) *)
-let fingerprint s = Printf.sprintf "%08x%08x" (Hashtbl.seeded_hash 1 s) (Hashtbl.seeded_hash 2 s)
+   cost every client bundle the md5 runtime, and [Hashtbl] itself would bring [Printf].) *)
+external hash : int -> int -> int -> string -> int = "caml_hash" [@@noalloc]
+
+let fingerprint s =
+  let digits seed =
+    let h = hash 10 100 seed s in
+    String.init 8 (fun i -> "0123456789abcdef".[(h lsr (28 - (4 * i))) land 15])
+  in
+  digits 1 ^ digits 2
+
+let%test "it is Hashtbl.seeded_hash" = fingerprint "a fox" = Printf.sprintf "%08x%08x" (Hashtbl.seeded_hash 1 "a fox") (Hashtbl.seeded_hash 2 "a fox")
 
 (* the content-key that identifies a tag for dedupe + DOM reconciliation *)
 let tag_key = function
@@ -179,7 +188,7 @@ let%test "alternates sharing a URL stay distinct by hreflang; a link re-register
   List.length r = 3
   && tag_key (Tag.link ~rel:"canonical" "/a") = "link:canonical:/a"
 
-let attrs_str a = String.concat "" (List.map (fun (k, v) -> Printf.sprintf " %s=\"%s\"" k (escape v)) a)
+let attrs_str a = String.concat "" (List.map (fun (k, v) -> String.concat "" [ " "; k; "=\""; escape v; "\"" ]) a)
 
 (* the language the page declared (the last [lang] wins, like [title]), if any *)
 let resolved_lang () = List.find_map (function Lang l -> Some l | _ -> None) (resolve (peek (ctx ()).sources))
@@ -190,13 +199,16 @@ let to_ssr () =
   resolve (peek (ctx ()).sources)
   |> List.filter (function Lang _ -> false | _ -> true)
   |> List.map (fun t ->
-      let k = tag_key t in
+      let element ?(attrs = "") ?body name =
+        let closed = match body with None -> ">" | Some body -> String.concat "" [ ">"; body; "</"; name; ">" ] in
+        String.concat "" [ "<"; name; " data-fh=\""; tag_key t; "\""; attrs; closed ]
+      in
       match t with
-      | Title s -> Printf.sprintf "<title data-fh=\"%s\">%s</title>" k (escape s)
-      | Meta a -> Printf.sprintf "<meta data-fh=\"%s\"%s>" k (attrs_str a)
-      | Link a -> Printf.sprintf "<link data-fh=\"%s\"%s>" k (attrs_str a)
-      | Script (a, b) -> Printf.sprintf "<script data-fh=\"%s\"%s>%s</script>" k (attrs_str a) b
-      | Json_ld j -> Printf.sprintf "<script data-fh=\"%s\" type=\"application/ld+json\">%s</script>" k j
+      | Title s -> element "title" ~body:(escape s)
+      | Meta a -> element "meta" ~attrs:(attrs_str a)
+      | Link a -> element "link" ~attrs:(attrs_str a)
+      | Script (a, body) -> element "script" ~attrs:(attrs_str a) ~body
+      | Json_ld body -> element "script" ~attrs:" type=\"application/ld+json\"" ~body
       | Lang _ -> "")
   |> String.concat ""
 

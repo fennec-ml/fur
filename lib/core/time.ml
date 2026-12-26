@@ -44,20 +44,23 @@ let weekday_names = [| "Monday"; "Tuesday"; "Wednesday"; "Thursday"; "Friday"; "
 let leap y = (y mod 4 = 0 && y mod 100 <> 0) || y mod 400 = 0
 let days_in_month y m = match m with 2 -> if leap y then 29 else 28 | 4 | 6 | 9 | 11 -> 30 | _ -> 31
 
-let date t = let y, m, d = civil t in Printf.sprintf "%04d-%02d-%02d" y m d
-let clock t = let s = snd (split t) in Printf.sprintf "%02d:%02d" (s / 3600) (s / 60 mod 60)
-let datetime t = date t ^ " " ^ clock t
-let short t = let _, m, d = civil t in Printf.sprintf "%s %d, %s" (abbr month_names.(m - 1)) d (clock t)
-let long t = let y, m, d = civil t in Printf.sprintf "%s %d, %d" month_names.(m - 1) d y
+let padded width n =
+  let digits = string_of_int (abs n) in
+  (if n < 0 then "-" else "") ^ String.make (max 0 (width - String.length digits)) '0' ^ digits
 
-let iso t =
-  let s = snd (split t) in
-  Printf.sprintf "%sT%02d:%02d:%02dZ" (date t) (s / 3600) (s / 60 mod 60) (s mod 60)
+let two = padded 2
+let date t = let y, m, d = civil t in String.concat "-" [ padded 4 y; two m; two d ]
+let clock t = let s = snd (split t) in two (s / 3600) ^ ":" ^ two (s / 60 mod 60)
+let clock_to_the_second t = clock t ^ ":" ^ two (snd (split t) mod 60)
+let datetime t = date t ^ " " ^ clock t
+let short t = let _, m, d = civil t in String.concat "" [ abbr month_names.(m - 1); " "; string_of_int d; ", "; clock t ]
+let long t = let y, m, d = civil t in String.concat "" [ month_names.(m - 1); " "; string_of_int d; ", "; string_of_int y ]
+
+let iso t = date t ^ "T" ^ clock_to_the_second t ^ "Z"
 
 let rfc822 t =
-  let y, m, d = civil t and s = snd (split t) in
-  Printf.sprintf "%s, %02d %s %04d %02d:%02d:%02d GMT" (abbr weekday_names.(weekday t)) d (abbr month_names.(m - 1)) y
-    (s / 3600) (s / 60 mod 60) (s mod 60)
+  let y, m, d = civil t in
+  String.concat " " [ abbr weekday_names.(weekday t) ^ ","; two d; abbr month_names.(m - 1); padded 4 y; clock_to_the_second t; "GMT" ]
 
 let%fixture t0 = 1_797_775_509. (* 2026-12-20 14:05:09 UTC, a Sunday *)
 
@@ -70,7 +73,7 @@ let ago ~now t =
   match fst (split now) - fst (split t) with
   | n when n <= 0 -> "today"
   | 1 -> "yesterday"
-  | n -> Printf.sprintf "%d days ago" n
+  | n -> string_of_int n ^ " days ago"
 
 let%test "ago counts calendar days, never a negative" =
   ago ~now:t0 t0 = "today" && ago ~now:t0 (t0 -. days 1) = "yesterday" && ago ~now:t0 (t0 -. days 5) = "5 days ago"

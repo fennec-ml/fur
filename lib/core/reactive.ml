@@ -22,7 +22,7 @@ and psig = P : 'a signal -> psig
    cleanup scope, the mount queue — lives PER DOMAIN. The browser has one domain, so it is the old
    single global; the native server renders on every core at once, and a process-wide [current] /
    [pending] let one domain's render subscribe to another's reaction and corrupt a shared Queue.
-   [Domain.DLS.get] is one array read, and each entry point fetches the record once. *)
+   [Platform.mine] is one array read there, and each entry point fetches the record once. *)
 type rt = {
   current : reaction option ref;
   pending : reaction Queue.t;
@@ -35,11 +35,11 @@ type rt = {
   mount_queue : ((unit -> unit) list ref * (unit -> unit)) list ref;
 }
 let rt_key =
-  Domain.DLS.new_key (fun () ->
+  Platform.own (fun () ->
       let root = ref [] in
       { current = ref None; pending = Queue.create (); batch_depth = ref 0; flush_scheduled = ref false;
         flushing = ref false; flush_epoch = ref 0; current_cleanups = ref root; root_cleanups = root; mount_queue = ref [] })
-let rt () = Domain.DLS.get rt_key
+let rt () = Platform.mine rt_key
 let mk_reaction run = { run; deps = []; dirty = false; alive = true; epoch = 0; runs = 0 }
 
 (* platform flag: the client entrypoint flips this true; native SSR leaves it false. Defined
@@ -74,9 +74,7 @@ let get s =
 let run_effect e =
   List.iter (fun (P s) -> unsubscribe s e) e.deps;
   e.deps <- [];
-  let current = (rt ()).current in
-  let prev = !current in current := Some e;
-  Fun.protect ~finally:(fun () -> current := prev) e.run
+  Leaving.with_ref (rt ()).current (Some e) e.run
 
 (* ──── batched effect scheduler ────
    A [set] writes the value SYNCHRONOUSLY (so [get] right after [set] sees the new value), then
@@ -105,7 +103,7 @@ let flush () =
     flushing := true;
     incr flush_epoch;
     let ep = !flush_epoch in
-    Fun.protect ~finally:(fun () -> flushing := false; flush_scheduled := false) (fun () ->
+    Leaving.always (fun () -> flushing := false; flush_scheduled := false) (fun () ->
       let rec drain () =
         while not (Queue.is_empty pending) do
           let e = Queue.pop pending in
@@ -143,7 +141,7 @@ let update s f = set s (f (peek s))
 let flush_sync f =
   let batch_depth = (rt ()).batch_depth in
   incr batch_depth;
-  Fun.protect ~finally:(fun () -> decr batch_depth; if !batch_depth = 0 then flush ()) f
+  Leaving.always (fun () -> decr batch_depth; if !batch_depth = 0 then flush ()) f
 
 (* the value write is synchronous even though the effect flush is batched: [get]/[peek] right
    after [set] must observe the new value (only the re-render is deferred). *)
@@ -208,11 +206,7 @@ let flush_mounts () =
   let { mount_queue; current_cleanups; _ } = rt () in
   let q = List.rev !mount_queue in
   mount_queue := [];
-  let saved = !current_cleanups in
-  List.iter (fun (owner, f) ->
-      current_cleanups := owner;
-      Fun.protect ~finally:(fun () -> current_cleanups := saved) f)
-    q
+  List.iter (fun (owner, f) -> Leaving.with_ref current_cleanups owner f) q
 let () = run_queued_mounts := fun () -> !mounts_armed && !((rt ()).mount_queue) <> [] && (flush_mounts (); true)
 
 (* reactive side-effect (à la Solid createEffect / MobX autorun): runs now, re-runs

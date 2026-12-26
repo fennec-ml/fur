@@ -57,7 +57,7 @@ let rendered_not_found (t : t) : bool = t.last_not_found
    and the hydrated page agree); navigating anywhere else renders as usual *)
 let missing_key = "__fur_missing"
 let render_missing (t : t) = Data.put_seed missing_key (peek t.current)
-let is_missing rel = Hashtbl.find_opt (Data.seed_table ()) missing_key = Some rel
+let is_missing rel = Data.seed missing_key = Some rel
 (* let a MATCHED page declare itself a miss (e.g. /post/:slug where the slug has no article), so the SSR
    driver returns a real 404 instead of a soft-200. Sets the active router's flag; the outlet re-sets it
    false on each render pass when the route matches, so a page must call this on every render where the
@@ -239,7 +239,7 @@ let path t (CamlinternalFormatBasics.Format (fmt, _) : ('a, unit, string) format
       | Some path -> path
       (* the value is one that no path can have, as ""; that is no mistake of the link, and no reason for the page to fail *)
       | None when Option.is_some (spread (fst (written (fun v -> if Path.is_name v then Path.encode v else "_")))) -> path
-      | None -> failwith (Printf.sprintf "router: path %S matches no route (use Router.ext for outer reach)" path)
+      | None -> failwith ("router: no route has the path " ^ path ^ " (Router.ext is for links out of the app)")
     in
     absolutize t.base path ^ query
   in

@@ -545,10 +545,8 @@ module Data : sig
   (** A loaded (or loading) resource of type ['a]. *)
   type 'a t
 
-  (** The current request's seed table ([key → JSON-string], filled by the server, read by the client
-      on hydration). It is {b fiber-local} on the concurrent server (see {!with_context}), so
-      simultaneous SSR requests never share it. Mutate via {!put_seed} / {!clear_seed}. *)
-  val seed_table : unit -> (string, string) Hashtbl.t
+  (** What the page comes with under this key: the server has put it there, and the browser finds it before it asks anybody. *)
+  val seed : string -> string option
 
   (** [with_context f] runs [f] with a fresh, isolated per-request data context (the seed table + the
       fetch source). The SSR driver wraps each concurrent render in it; on the browser / outside an
@@ -1007,7 +1005,8 @@ module Doc : sig
   (** Emit the stylesheet [<link>] tags from the context. *)
   val styles : ctx -> vnode
 
-  (** Emit the app body [<div>] (or whatever the document root is). *)
+  (** What the app has rendered. The browser takes over the element that this stands in, by its id:
+      [<div id="app">{Doc.outlet ctx}</div>], with nothing else in it. *)
   val outlet : ctx -> vnode
 
   (** The page's JavaScript — the one slot every document writes, last in [<body>]. A SPA page: the

@@ -35,7 +35,7 @@ let fill pattern values =
   let value called =
     match List.assoc_opt called values with
     | Some value -> value
-    | None -> invalid_arg (Printf.sprintf "a link needs a value for %S" called)
+    | None -> invalid_arg (String.concat "" [ "a link needs a value for \""; called; "\"" ])
   in
   Path.of_names
     (List.concat_map (function Name name -> [ Path.decode name ] | One called -> [ value called ] | Rest called -> String.split_on_char '/' (value called)) pattern)

@@ -1,44 +1,27 @@
-(* Client navigation for Fur.Router: sets the initial relative path from the URL,
-   wires pushState + popstate, and intercepts in-scope same-origin anchor clicks so
-   navigation within the mount never does a full reload. The only browser half of
-   the router — the matching/reverse-routing is shared, isomorphic code. *)
-open Js_of_ocaml
+(* Links within an app are followed without loading a page. *)
 
-let u = Js.Unsafe.inject
+open Fur_js
+
 (* in its one form, as the server has read it *)
-let pathname () = Fur.Url.plain (Js.to_string Dom_html.window##.location##.pathname)
-(* what the router syncs to: the path plus the query, so [Fur.query] reads [location.search] *)
-let target () = pathname () ^ Js.to_string Dom_html.window##.location##.search
+let pathname () = Fur.Url.plain (to_text (get (get window "location") "pathname"))
+let address () = pathname () ^ to_text (get (get window "location") "search")
 
-let install (t : Fur.Router.t) =
-  (* initial relative path BEFORE hydration, so the first client render == SSR *)
-  Fur.Router.set_path t (target ());
-  (* navigation now lives in core: Fur.navigate = Platform.push_state + sync_path +
-     flush_mounts; Fur.sync_path = path + flush (for popstate, already navigated). *)
-  ignore (Dom_html.addEventListener Dom_html.window Dom_html.Event.popstate
-            (Dom_html.handler (fun _ -> Fur.sync_path (target ()); Js._true)) Js._false);
-  (* hijack plain left-clicks on in-scope, same-origin anchors *)
-  ignore (Dom_html.addEventListener Dom_html.document Dom_html.Event.click
-            (Dom_html.handler (fun ev ->
-               let m = Js.Unsafe.coerce ev in
-               if Js.to_bool m##.metaKey || Js.to_bool m##.ctrlKey
-                  || Js.to_bool m##.shiftKey || Js.to_bool m##.altKey then Js._true
-               else
-                 let target = (Js.Unsafe.coerce ev)##.target in
-                 if not (Js.Optdef.test (Js.Unsafe.get target (Js.string "closest"))) then Js._true
-                 else
-                   let a : Dom_html.element Js.t Js.opt =
-                     Js.Unsafe.meth_call target "closest" [| u (Js.string "a") |] in
-                   Js.Opt.case a (fun () -> Js._true) (fun a ->
-                     let hopt : Js.js_string Js.t Js.opt =
-                       Js.Unsafe.meth_call a "getAttribute" [| u (Js.string "href") |] in
-                     Js.Opt.case hopt (fun () -> Js._true) (fun h ->
-                       let href = Js.to_string h in
-                       (* a link to a server page on the same host (a form, a handler, another app) is left to
-                          a full page load *)
-                       if Fur.Router.handles t href then begin
-                         ignore (Js.Unsafe.meth_call ev "preventDefault" [||]);
-                         Fur.Router.navigate href;
-                         Js._false
-                       end else Js._true))))
-            Js._false)
+let follow router click =
+  let held key = to_bool (get click key) in
+  let target = get click "target" in
+  let href =
+    if List.exists held [ "metaKey"; "ctrlKey"; "shiftKey"; "altKey" ] || Option.is_none (there (get target "closest")) then None
+    else Option.bind (there (call target "closest" [| text "a" |])) (fun link -> attribute link "href")
+  in
+  match href with
+  (* whatever is not of this app, a form's page or another app of the same host, the browser loads *)
+  | Some href when Fur.Router.handles router href ->
+    ignore (call click "preventDefault" [||]);
+    Fur.Router.navigate href
+  | _ -> ()
+
+let install router =
+  Fur.Router.set_path router (address ());
+  let (_stop : unit -> unit) = listen window "popstate" (fun _ -> Fur.sync_path (address ())) in
+  let (_stop : unit -> unit) = listen document "click" (follow router) in
+  ()

@@ -33,7 +33,7 @@ let%test "field: empty without a provider; with one, the token rides the field A
   Data.clear_seed ();
   set_provider (fun () -> Some "tok-1");
   let html = to_html (field ()) in
-  let seeded = Hashtbl.find_opt (Data.seed_table ()) seed_key = Some "tok-1" in
+  let seeded = Data.seed seed_key = Some "tok-1" in
   set_provider (fun () -> None);
   Data.clear_seed ();
   empty && html = {|<input type="hidden" name="_csrf_token" value="tok-1"/>|} && seeded
