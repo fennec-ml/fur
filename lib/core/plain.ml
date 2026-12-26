@@ -80,6 +80,10 @@ let without_tags s =
   ignore (String.fold_left (fun inside c -> match c with '<' -> true | '>' when inside -> false | c -> if not inside then Buffer.add_char b c; inside) false s);
   Buffer.contents b
 
+(* the one element in here, if there is nothing beside it *)
+let alone children =
+  match List.filter (function Text s -> String.trim s <> "" | _ -> true) (flatten children) with [ (Elem _ as one) ] -> Some one | _ -> None
+
 let rec write p v =
   match v with
   | Text s -> words p s
@@ -96,6 +100,10 @@ let rec write p v =
     | "hr" -> ends p 2; String.iter (letter p) "---"; ends p 2
     | "img" -> Option.iter (words p) (attribute "alt" attrs)
     | "a" -> link p attrs children
+    | ("p" | "div") when (match alone children with Some (Elem { tag = "a"; _ }) -> true | _ -> false) ->
+      ends p (if tag = "p" then 2 else 1);
+      (match alone children with Some (Elem { attrs; children; _ }) -> link p ~alone:true attrs children | _ -> ());
+      ends p (if tag = "p" then 2 else 1)
     | "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "section" | "article" | "header" | "footer" | "main" | "figure" | "dl" -> block 2
     | "div" | "dt" | "tr" | "figcaption" | "address" | "form" | "fieldset" -> block 1
     | "dd" -> ends p 1; set_in p "  " inside; ends p 1
@@ -117,13 +125,15 @@ let rec write p v =
     | "table" -> table p children
     | _ -> inside ())
 
-(* where it goes stands behind it, unless it says that itself *)
-and link p attrs children =
+(* where it goes stands behind it, unless it says that itself. One that has the paragraph for itself is to be opened, so it has a line for itself, with
+   nothing behind it that a program could take for a part of it. *)
+and link p ?(alone = false) attrs children =
   let says = to_text (frag children) in
   words p says;
   match attribute "href" attrs with
   | None | Some "" -> ()
   | Some href when href.[0] = '#' || href = says || href = "mailto:" ^ says || href = "tel:" ^ says -> ()
+  | Some href when alone && says <> "" -> letter p ':'; ends p 1; words p href
   | Some href -> words p (if says = "" then href else " (" ^ href ^ ")")
 
 (* A table of data has its columns below each other. One that is there for the looks, as mails have them, is what is in it. *)
@@ -154,6 +164,7 @@ let%test_unit "paragraphs have a line between them, and spaces are one" =
 
 let%test_unit "a link says where it goes, once" =
   says "behind it" [ "Read it (https://x.test/a) now" ] (h "p" [] [ a "https://x.test/a" "Read it"; text " now" ]);
+  says "one alone" [ "Hi"; ""; "Read it:"; "https://x.test/a"; ""; "Bye" ] (frag [ p "Hi"; h "p" [] [ text " "; a "https://x.test/a" "Read it" ]; p "Bye" ]);
   says "it is the address" [ "https://x.test/a" ] (a "https://x.test/a" "https://x.test/a");
   says "an address for mail" [ "a@x.test" ] (a "mailto:a@x.test" "a@x.test");
   says "a picture" [ "The shop (https://x.test)" ] (h "a" [ attr "href" "https://x.test" ] [ h "img" [ attr "alt" "The shop" ] [] ])

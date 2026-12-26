@@ -215,7 +215,7 @@ val document : vnode -> string
 val to_html_styled : style:(tag:string -> attrs:(string * string) list -> string option) -> vnode -> string
 
 (** The same as a text: a mail has one beside its HTML, a search index and the description of a page want nothing else. Paragraphs have an empty line between
-    them, a link its address behind it, a list its points, and a table its columns. *)
+    them, a link its address behind it or, if it is all there is in its paragraph, below it, a list its points, and a table its columns. *)
 val to_text : vnode -> string
 
 (** Changes the [href], [src] and [action] of all that is in there. What leaves the site has to name it: [map_links (( ^ ) "https://den.example") page]. *)
