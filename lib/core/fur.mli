@@ -19,12 +19,12 @@
 
 (** {1 Signals} *)
 
-(** A value that changes, and whatever has read it follows. It is the local state of a component: a counter, a menu that is open, a draft. Data
-    that arrives by itself, over a socket for instance, goes into one as well: whoever receives it calls {!set}. *)
+(** A value that changes, and whatever has read it follows. It is the local state of a component: a counter, a boolean that opens a menu, a draft.
+    Data that arrives by itself, over a socket for instance, goes into one as well: whoever receives it calls {!set}. *)
 type 'a signal
 
-(** Local state, which begins with this value: [let count = signal 0 in]. A {!set} to something equal is no change. Equal is what [=] says, or for a value with a function in it, the same one;
-    [eq] decides otherwise. *)
+(** The local state of a component, with what it is in the beginning: [let count = signal 0 in] for a counter, [let open_ = signal false in] for a boolean to
+    toggle. A {!set} to something equal is no change. Equal is what [=] says, or for a value with a function in it, the same one; [eq] decides otherwise. *)
 val signal : ?eq:('a -> 'a -> bool) -> 'a -> 'a signal
 
 (** Read it, and run again when it changes: the markup of a component does, and so does {!watch}. In an [.mlx] file it is [!s]. *)
@@ -58,12 +58,12 @@ val flush_sync : (unit -> unit) -> unit
 
 (** {1 The life of a component}
 
-    Call these before the markup. On a server they do nothing. *)
+    Call these before the markup. They are for the browser: on a server only {!on_cleanup} does something, and that is when the page is rendered. *)
 
-(** Once, when its elements are in the page. *)
+(** Runs code when the component mounts: once, when its elements are in the page. *)
 val on_mount : (unit -> unit) -> unit
 
-(** When it goes. *)
+(** Runs code when the component goes. *)
 val on_cleanup : (unit -> unit) -> unit
 
 (** [every 60. f] runs [f] periodically, every so many seconds, as long as the component is there. *)
@@ -91,7 +91,7 @@ val on_key : (string -> unit) -> unit
 
     For the handler of an event, as [onInput={name := target_value ()}]. *)
 
-(** What is in the field. *)
+(** The value of the input, what is in the field now. *)
 val target_value : unit -> string
 
 (** Whether the box is checked. *)
@@ -100,10 +100,10 @@ val target_checked : unit -> bool
 (** A property of the element that is a number: [target_number "scrollTop"]. *)
 val target_number : string -> float
 
-(** ["a"], ["Enter"], ["ArrowDown"]. *)
+(** The key that was pressed: ["a"], ["Enter"], ["ArrowDown"]. *)
 val key : unit -> string
 
-(** Whether Ctrl, Cmd or Alt is held, as for a textarea that Ctrl+Enter submits: [onKeyDown={if key () = "Enter" && chord () then send ()}]. *)
+(** Whether Ctrl, Cmd or Alt is held with the key. Ctrl+Enter submits a textarea with [onKeyDown={if key () = "Enter" && chord () then send ()}]. *)
 val chord : unit -> bool
 
 (** Keeps the browser from doing what it does by itself: send a form, follow a link, refuse a drop. *)
@@ -116,12 +116,14 @@ val set_drag_data : string -> unit
 (** [""] if it comes from somewhere else, as a file does. *)
 val drag_data : unit -> string
 
-(** What only a browser has: the focus, scrolling, the clipboard, and its storage, where data survives a reload. On a server these do nothing, or give [None]. *)
+(** What only a browser has: its storage, where a component can store data that survives a reload, the focus, scrolling, the clipboard. On a server these do
+    nothing, or give [None]. *)
 module Browser : sig
-  (** Each of these takes a CSS selector, and means the first element that it finds. This one selects what is in a field, too. *)
+  (** Focus an input from code: [Browser.focus "#search"]. Each of these takes a CSS selector, and means the first element that it finds. What is in a field gets
+      selected, too. *)
   val focus : string -> unit
 
-  (** To so many pixels from its top. *)
+  (** Scroll an element to so many pixels from its top. *)
   val scroll_to : string -> float -> unit
 
   type rect = { left : float; top : float; width : float; height : float }
@@ -132,7 +134,7 @@ module Browser : sig
   (** The width and the height of the window. *)
   val viewport : unit -> float * float
 
-  (** What this browser remembers: its [localStorage]. *)
+  (** Data that this browser has stored under a name, in its [localStorage]. *)
   val local_get : string -> string option
 
   val local_set : string -> string -> unit
@@ -163,14 +165,16 @@ val frag : vnode list -> vnode
 (** [h "a" [ attr "href" "/" ] [ text "Home" ]] is [<a href="/">Home</a>]. *)
 val h : ?key:string -> string -> attr list -> vnode list -> vnode
 
+(** An attribute by its name, for one that Fur does not know: [attr "hx-post" "/"]. *)
 val attr : string -> string -> attr
+
 val class_ : string -> attr
 
-(** [on "click" f] *)
+(** A handler for any event: [on "click" f] is what [onClick={f ()}] is in an element. *)
 val on : string -> (unit -> unit) -> attr
 
-(** Renders the items of a list: [{each foxes (fun fox -> <li>{fox}</li>)}]. Where they come and go each has a key, [<li key={fox.id}>], and keeps its elements and its state wherever it
-    moves. *)
+(** Renders a list of items in a component: [<ul>{each foxes (fun fox -> <li>{fox}</li>)}</ul>]. Where items come and go each has a key, [<li key={fox.id}>], and
+    keeps its elements and its state wherever it moves. *)
 val each : 'a list -> ('a -> 'b) -> 'b list
 
 val with_key : string -> vnode -> vnode
@@ -188,7 +192,8 @@ val props : eq:('p -> 'p -> bool) -> 'p -> ('p signal -> unit -> vnode) -> unit 
     For anything else it raises [Invalid_argument], and says what it was. A constant constructor cannot be told from an [int]. *)
 val node : 'a -> vnode
 
-(** A number as the attribute of a drawing has it: [12], [0.5], or [40] for [40.]. A [string] stays. *)
+(** A number for an SVG chart, as [<rect width={w} />] writes it: [12], [0.5], or [40] for [40.]. A [string] stays. The ppx calls it by itself; it is for a [points] or a
+    [d] that you put together. *)
 val num : 'a -> string
 
 (** A key, of an [int] or a [string]. *)
@@ -196,10 +201,10 @@ val skey : 'a -> string
 
 (** {1 To HTML} *)
 
-(** The HTML of markup, as a string: how a server renders a component, and how a test looks at one. *)
+(** Renders a component to HTML, as a string: what a server sends, and what a test looks at. *)
 val to_html : vnode -> string
 
-(** Of a component, for its tests: [to_html_of (Counter.make ~start:3)]. *)
+(** The same of its [make], for its tests: [to_html_of (Counter.make ~start:3)]. *)
 val to_html_of : (unit -> unit -> vnode) -> string
 
 (** A whole page, with its doctype. *)
@@ -213,10 +218,13 @@ val to_html_styled : style:(tag:string -> attrs:(string * string) list -> string
 (** The seconds since 1970. *)
 val now : unit -> float
 
+(** Format a timestamp as a date or a time, and read one: [Time.date], [Time.clock], [Time.ago]. *)
 module Time = Time
 
 (** Links with query parameters, and what is in a path. *)
 module Url = Url
+
+(** How a value becomes JSON and comes back, by the library of your choice. *)
 module Json = Json
 
 (** {1 The head of a page}
@@ -224,8 +232,12 @@ module Json = Json
     Any component may say something for it, before its markup. The one that is deepest in the page wins, so a layout has a title for every
     page and a page its own. The browser keeps the head up to date. *)
 
+(** The page's title, its description, and all else in the [<head>]. *)
 module Head : sig
+  (** Set the page title. *)
   val title : string -> unit
+
+  (** What a search engine shows below the title. *)
   val description : string -> unit
 
   (** With [name] or with [property]: [Head.meta ~name:"robots" "noindex"], [Head.meta ~property:"og:title" "Foxes"]. *)
@@ -284,6 +296,7 @@ end
     What a component shows and does not have itself. The server fetches it while it renders, and it is in the page: the browser does not ask
     for it again, until it is told to. *)
 
+(** Data that a component loads. *)
 module Data : sig
   type 'a t
 
@@ -406,19 +419,20 @@ end
 (** The page, where the layout wants it. *)
 val outlet : unit -> vnode
 
-(** What [:name] stands for in this address: ["grün"] for [/tags/gr%C3%BCn]. In the rest of a page that takes any, ["*"], a slash parts two
+(** A parameter of the route, what [:name] stands for in this address: ["grün"] for [/tags/gr%C3%BCn]. In the rest of a page that takes any, ["*"], a slash parts two
     names, and one that belongs to a name stays [%2F]. *)
 val param : string -> string option
 
+(** The same, or else the second. *)
 val param_or : string -> string -> string
 
-(** The path of this page, as ["/foxes/7"], for the link of a menu that is the current one. *)
+(** The path of this page's URL, as ["/foxes/7"]. A nav highlights its active link with it: [class={if pathname () = "/about" then "here" else ""}]. *)
 val pathname : unit -> string
 
-(** A query parameter of the URL: [query "page"] of [/foxes?page=2] is [Some "2"]. *)
+(** Get a query parameter of the URL: [query "page"] at [/foxes?page=2] is [Some "2"]. *)
 val query : string -> string option
 
-(** All of them, in their order. *)
+(** All query parameters of the URL, in their order. *)
 val query_params : unit -> (string * string) list
 
 (** A link within the app: [<a href={p "/tags/%s?page=%d" tag 2}>]. It knows where the app is mounted, and whatever is put in is escaped.
@@ -431,10 +445,10 @@ val href : string -> (string * string) list -> string
 (** A link to somewhere else, as it is. *)
 val ext : ('a, unit, string) format -> 'a
 
-(** Go there, as if a link had been clicked. *)
+(** Go to another page from code, as if a link had been clicked. *)
 val navigate : string -> unit
 
-(** Say that there is nothing here, from the markup that shows so: the server answers with a 404. *)
+(** Return a 404: the markup that says that there is nothing here calls this as well. *)
 val not_found : unit -> unit
 
 (** {2 Instead of a page}
@@ -534,10 +548,10 @@ end
 
     What a server says to the next page. It has to tell Fur how, with a [set_provider]. *)
 
-(** The hidden field by which a form shows that it comes from a page of the app: [<form method="post">{csrf_field ()}…</form>]. *)
+(** The CSRF token of a form in a component, as a hidden field: [<form method="post">{csrf_field ()}…</form>]. It shows the server that the form is one of the app's. *)
 val csrf_field : unit -> vnode
 
-(** What the page before had to say: ["Saved"]. It is there once. *)
+(** The flash message, what the page before had to say: ["Saved"]. It is there once. *)
 val flash : unit -> string option
 
 (** The same, for what went wrong. *)
@@ -600,7 +614,7 @@ module Doc : sig
   (** The JavaScript of the page, and its data. An app without any has nothing here, but for a page with an island. *)
   val scripts : ctx -> vnode
 
-  (** The styles of the components. {!val:head} has them already. *)
+  (** The styles of the components, for a [<style>] in the [<head>]. *)
   val styles : ctx -> vnode
 
   (** What components that have just been rendered have said, with their HTML. Call it in the same {!Data.with_context}. [head] comes

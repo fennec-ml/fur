@@ -1,4 +1,4 @@
-(** Dates and times for a page, in UTC and the same on both sides. An instant is the number of seconds since 1970, as {!Fur.now} gives it and
+(** Timestamps as dates and times for a page, in UTC and the same on both sides. An instant is the number of seconds since 1970, as {!Fur.now} gives it and
     [Unix.gettimeofday].
 
     {@ocaml mlx[
@@ -15,10 +15,10 @@ val days : int -> float
 
 (** {1 As a text} *)
 
-(** ["2026-12-20"], as [<input type="date">] has it. *)
+(** A timestamp as a date: ["2026-12-20"], as [<input type="date">] has it. *)
 val date : float -> string
 
-(** ["14:05"] *)
+(** Its time: ["14:05"]. *)
 val clock : float -> string
 
 (** ["2026-12-20 14:05"] *)
@@ -36,7 +36,7 @@ val iso : float -> string
 (** ["Sun, 20 Dec 2026 14:05:09 GMT"], for RSS and HTTP. *)
 val rfc822 : float -> string
 
-(** ["today"], ["yesterday"], ["5 days ago"], by the calendar. What is still to come is ["today"]. *)
+(** How long ago it was, by the calendar: ["today"], ["yesterday"], ["5 days ago"]. What is still to come is ["today"]. *)
 val ago : now:float -> float -> string
 
 (** {1 From a text} *)
