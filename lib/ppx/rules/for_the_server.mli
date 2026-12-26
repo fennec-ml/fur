@@ -7,7 +7,7 @@
     ]}
 
     In the browser the first is [Data.local_client], which has what the page brought along and asks the server from then on.
-    {!Browser_copy} leaves the fetcher out, and with it all that only it uses. *)
+    [Browser_copy] leaves the fetcher out, and with it all that only it uses. *)
 
 open Ppxlib
 
@@ -21,9 +21,9 @@ val only : expression -> expression
 (** Whether the expression calls this function. *)
 val calls : part -> expression -> bool
 
-(** The browser's copy; [always] and [others] are those of {!Browser_copy.make}. *)
+(** The browser's copy; [always] and [others] are those of [Browser_copy.make]. *)
 val leave_out : parts:part list -> always:string list -> others:[ `Stays | `Leaves ] -> structure -> structure
 
-(** [web/apps/<app>/main.mlx] names the document around the app, its [template], which the server alone writes. The browser
+(** [main.mlx] names the document around the app, its [template], which the server alone writes. The browser
     gets an empty one. *)
 val shell : structure -> structure

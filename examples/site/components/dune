@@ -1,0 +1,8 @@
+(library
+ (name components)
+ (wrapped false)
+ (libraries fur)
+ (flags
+  (:standard -open Fur))
+ (preprocess
+  (pps fur.ppx)))

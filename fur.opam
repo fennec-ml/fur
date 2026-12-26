@@ -6,7 +6,7 @@ description:
   "Write a component once, in OCaml with JSX: the server renders it to HTML in microseconds, and the browser takes over what is there. Fur has signals, a router, the head and the data of a page, islands for pages that are otherwise still, scoped styles, and typed markup, where a wrong attribute does not compile. It needs no JavaScript toolchain, and fits behind any web server."
 maintainer: ["Anonyfox"]
 authors: ["Anonyfox"]
-license: "MIT"
+license: ["MIT" "LGPL-2.1-only WITH OCaml-LGPL-linking-exception"]
 tags: [
   "org:fennec-ml"
   "ui"

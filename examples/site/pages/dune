@@ -1,0 +1,18 @@
+; The pages are the files of this folder, and so are their paths.
+
+(include_subdirs qualified)
+
+(library
+ (name pages)
+ (libraries fur components)
+ (flags
+  (:standard -open Fur))
+ (preprocess
+  (pps fur.ppx)))
+
+(rule
+ (deps
+  (glob_files_rec *.mlx))
+ (targets routes.ml paths.ml)
+ (action
+  (run %{bin:fur} routes . .)))

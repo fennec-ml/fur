@@ -18,7 +18,7 @@ let%test "a mistake is told as the compiler tells one" =
   code = 1 && out = "" && has err (Printf.sprintf "File \"%s\", line 1" file) && has err "Error: "
 
 let%test "a mistake in a copy is told of the file that somebody wrote" =
-  let code, _, err, file = run "# 1 \"web/components/card.mlx\"\nlet a = 1\nlet v = <p>oops here {1 +" in
-  code = 1 && has err "\"web/components/card.mlx\", line 2" && not (has err file)
+  let code, _, err, file = run "# 1 \"components/card.mlx\"\nlet a = 1\nlet v = <p>oops here {1 +" in
+  code = 1 && has err "\"components/card.mlx\", line 2" && not (has err file)
 
 let () = exit (Hunt_unit.run ())

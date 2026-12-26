@@ -1,0 +1,13 @@
+(* The styles are for the elements of this file only. *)
+[%%style {css|
+  .card { padding: 1rem; border: 1px solid var(--sand); border-radius: 1rem }
+  .card:hover { border-color: var(--night) }
+|css}]
+
+let make ~name () =
+  let petted = signal 0 in
+  <article class="card">
+    <h2><a href={p "/foxes/%s" name}>{name}</a></h2>
+    <button onClick={petted += 1}>Pet</button>
+    {match !petted with 0 -> <></> | 1 -> <p>Once</p> | n -> <p>{n} times</p>}
+  </article>

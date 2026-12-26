@@ -102,8 +102,7 @@ let leave_out ~parts ~always ~others str =
   copy
 
 let shell str =
-  let is_mount file = Filename.basename file = "main.mlx" && Filename.(basename (dirname (dirname file))) = "apps" in
-  if not (is_mount (Tree.file str)) then str
+  if not (Filename.basename (Tree.file str) = "main.mlx" && List.exists (Tree.defines "base") str) then str
   else
     let without_it vb =
       let loc = vb.pvb_loc in

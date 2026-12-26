@@ -14,7 +14,7 @@ type segment = Literal of string | Param of string | Rest of string
     page. *)
 val segments : string -> segment list option
 
-(** ["/products/:id"], as {!Fur.Router.page} takes it. *)
+(** ["/products/:id"], as {!val:Fur.Router.page} takes it. *)
 val pattern : segment list -> string
 
 (** What the page is called in the [Paths] of its app: [products_id]. *)
@@ -26,7 +26,7 @@ val is_missing : segment list -> bool
 type page = { file : string; segments : segment list }
 
 (** The pages of the app in this folder as they are to be asked: a name before a parameter, and that before a rest.
-    @raise Failure for two pages of one path, and for a rest that something follows. *)
+    It raises [Failure] for two pages of one path, and for a rest that something follows. *)
 val pages : string -> page list
 
 (** Whether the app is without a bundle of its own, with [let static = true] in its [main.mlx]. *)

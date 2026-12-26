@@ -1,27 +1,21 @@
-(** Format a timestamp for a page — as a date, a clock time, "3 days ago", an ISO or RSS date — and parse
-    a typed date back ([Fur.Time]). An instant is a float of seconds since the Unix epoch (what
-    {!Fur.now}, [Unix.gettimeofday] and every stored [_at] field hold), formatted and parsed in UTC by
-    pure arithmetic. No [Unix] and no clock library, so the server's first paint and the browser's live
-    update print the same text.
+(** Dates and times for a page, in UTC and the same on both sides. An instant is the number of seconds since 1970, as {!Fur.now} gives it and
+    [Unix.gettimeofday].
 
-    {[ <time datetime=(Fur.Time.iso m.at)>{Fur.Time.clock m.at}</time>
-       Fur.Time.ago ~now:(Fur.now ()) deal.touched_at   (* "yesterday" *)
-       let since = Fur.now () -. Fur.Time.days 7 ]} *)
+    {@ocaml mlx[
+      let sent ~at () = <time datetime={Time.iso at}>{Time.clock at}</time>
+      let touched at = Time.ago ~now:(now ()) at
+      let a_week_ago () = now () -. Time.days 7
+    ]} *)
 
-(** {1 Spans} — seconds, for arithmetic on instants. *)
+(** {1 Spans, in seconds} *)
 
-(** [minutes 5] is [300.] *)
 val minutes : int -> float
-
-(** [hours 2] is [7200.] *)
 val hours : int -> float
-
-(** [days 7]: a week *)
 val days : int -> float
 
-(** {1 Formatting} — every one in UTC. *)
+(** {1 As a text} *)
 
-(** ["2026-12-20"]: the calendar day, also what a [<input type="date">] holds. *)
+(** ["2026-12-20"], as [<input type="date">] has it. *)
 val date : float -> string
 
 (** ["14:05"] *)
@@ -36,36 +30,30 @@ val short : float -> string
 (** ["December 20, 2026"] *)
 val long : float -> string
 
-(** ["2026-12-20T14:05:09Z"]: for [<time datetime=…>], JSON-LD and feeds. *)
+(** ["2026-12-20T14:05:09Z"], for [<time datetime>], JSON and feeds. *)
 val iso : float -> string
 
-(** ["Sun, 20 Dec 2026 14:05:09 GMT"]: RSS [pubDate], HTTP dates. *)
+(** ["Sun, 20 Dec 2026 14:05:09 GMT"], for RSS and HTTP. *)
 val rfc822 : float -> string
 
-(** ["today"], ["yesterday"], ["5 days ago"]: calendar days between the two instants. A [t] after
-    [now] is ["today"]. *)
+(** ["today"], ["yesterday"], ["5 days ago"], by the calendar. What is still to come is ["today"]. *)
 val ago : now:float -> float -> string
 
-(** {1 Parsing} *)
+(** {1 From a text} *)
 
-(** [parse "2026-12-20"] / ["2026-12-20 14:05"] / ["2026-12-20T14:05:09Z"]: the instant (a bare date is
-    its midnight UTC), or [None] for anything that is not a real calendar day and time, such as
-    ["2026-02-29"] or ["2026-12-20 24:00"]. This is the check a due-date field needs. *)
+(** ["2026-12-20"] at midnight, ["2026-12-20 14:05"] or ["2026-12-20T14:05:09Z"]. [None] for whatever no calendar has, as ["2026-02-29"]. *)
 val parse : string -> float option
 
 (** {1 The calendar} *)
 
-(** [(year, month 1–12, day 1–31)] of an instant. *)
+(** The year, the month from 1, and the day from 1. *)
 val civil : float -> int * int * int
 
-(** The day of the week, [0] = Monday … [6] = Sunday. *)
+(** Monday is 0. *)
 val weekday : float -> int
 
-(** ["January"] … ["December"]; index with [month - 1]. *)
 val month_names : string array
-
-(** ["Monday"] … ["Sunday"]; index with {!weekday}. *)
 val weekday_names : string array
 
-(** [days_in_month 2028 2] is [29]: of a year and a month from 1 to 12. *)
+(** [days_in_month 2028 2] is 29. *)
 val days_in_month : int -> int -> int

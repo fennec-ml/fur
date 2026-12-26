@@ -1,0 +1,7 @@
+let make () =
+  Head.title "Foxes";
+  let wanted = signal "" in
+  <section>
+    <input placeholder="Who?" value={!wanted} onInput={wanted := target_value ()} />
+    {each (Den.like !wanted) (fun name -> <Fox_card key={name} name={name} />)}
+  </section>

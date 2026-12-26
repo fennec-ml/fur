@@ -1,0 +1,95 @@
+{0 An app}
+
+{{:https://github.com/fennec-ml/fur/tree/main/examples/site} examples/site} is a whole one to copy from. This is what it is made of.
+
+{1 The project}
+
+dune learns the dialect once, in [dune-project]:
+
+{v
+(dialect
+ (name mlx)
+ (implementation
+  (extension mlx)
+  (merlin_reader fur)
+  (preprocess
+   (run fur mlx %{input-file}))))
+v}
+
+With the package [merlin-extend] in the switch, an editor understands [.mlx] files, too. A folder of components is a library:
+
+{v
+(library
+ (name components)
+ (wrapped false)
+ (libraries fur)
+ (flags (:standard -open Fur))
+ (preprocess (pps fur.ppx)))
+v}
+
+{1 Pages}
+
+{table
+  {tr {th file} {th page}}
+  {tr {td [index.mlx]} {td [/]}}
+  {tr {td [about.mlx]} {td [/about]}}
+  {tr {td [foxes/name_.mlx]} {td [/foxes/:name], and {!Fur.param} says which}}
+  {tr {td [docs/rest__.mlx]} {td everything below [/docs] that no other page takes}}
+  {tr {td [rest__.mlx]} {td what there is no page for, with a 404}}
+  {tr {td [layout.mlx]} {td what stands around all of them, with {!Fur.outlet} where the page goes}}
+  {tr {td [main.mlx]} {td where the app is mounted, [base], whether it is [static], and its document, [template]}}
+}
+
+[fur routes . .] makes two modules of them: [Routes.mount] is the app, and [Paths] has a function for each link, such as [Paths.foxes_name ~name]. The library has
+[(include_subdirs qualified)], and this rule:
+
+{v
+(rule
+ (deps (glob_files_rec *.mlx))
+ (targets routes.ml paths.ml)
+ (action (run fur routes . .)))
+v}
+
+{1 The server}
+
+{!Fur_ssr.handler} takes the path of a request, with its query, and gives the page, for whatever server you have:
+
+{[
+  let answer mounts target =
+    match Fur_ssr.handler ~styles:"p { margin: 0 }" ~mounts target with
+    | None -> (404, "text/plain", "")
+    | Some page -> (
+      match page () with
+      | `Html (status, html) -> (status, "text/html", html)
+      | `Json (status, json) -> (status, "application/json", json)
+      | `Text (status, text) -> (status, "text/plain", text))
+]}
+
+With {{:https://github.com/fennec-ml/paw} paw} that is [Paw.app (Fur_ssr.handler ~mounts)]. Any number of pages may be rendered at the same time, on all cores.
+
+What a component asks for with {!Fur.Data.string} comes from [source], and is in the page. Styles are made into a module by [fur styles styles.ml components pages].
+
+{1 The browser}
+
+One line, compiled to JavaScript with [(modes js)]:
+
+{[
+  let start mount = Fur_csr.start [ mount ]
+]}
+
+The page expects it at {!Fur.Mount.script}: [/_apps/<app>/main.js], where [<app>] is the name of the folder of its pages. It takes over the element with the id [app].
+
+{1 Pages without JavaScript}
+
+With [let static = true] in [main.mlx] an app is HTML alone. A component that has to live on such a page is an island, see {!Fur.Island}. [fur islands components] writes the
+program that wakes them, and pages have it at {!Fur.Island.script}. A page without an island loads nothing.
+
+{1 What stays on the server}
+
+A component may say how the server comes by its data, see {!Fur.Data.local}. That code must not get into the browser, so the browser needs a copy of the library that is made
+without it: [fur mirror] writes the rules for the copies, and there the preprocessor is [(pps fur.ppx -browser)]. As long as no component does so, one library is
+enough for both sides.
+
+{1 Mail}
+
+{!Fur_email.to_email} renders a component with its styles in the [style] of each element, as programs for mail want it.

@@ -1,0 +1,89 @@
+{0 Markup}
+
+An [.mlx] file is OCaml in which elements are expressions. They are checked as everything else is: an attribute that HTML does not have, or that this
+element does not take, does not compile.
+
+{1 Elements}
+
+{@ocaml mlx[
+  let sign_in =
+    <form method="post">
+      <label for="email">Your address</label>
+      <input type="email" name="email" id="email" required=true />
+      <button class="wide">Sign in</button>
+    </form>
+]}
+
+- A name is that of HTML, also where OCaml has a use for the word itself: [class], [for], [type], [method], [open].
+- [data_id] and [aria_label] become [data-id] and [aria-label]. A name that Fur does not know goes into [attrs=[attr "hx-post" "/"]], and so does a list of
+  attributes that comes from elsewhere.
+- Text is text. A line break with its indentation is one space between words, and nothing beside an element.
+- A text in quotes keeps every space, and may have an opening brace or a [<] in it: [<p>"a < b"</p>].
+- Comments are OCaml's, and may stand between elements.
+- [<svg>] and what is drawn in it are elements, too, and their numbers are [int] or [float]: [<rect x={i * 24} width={w} height=12 />].
+
+{1 Values}
+
+Braces take an expression. It gives a text, a number, markup, or a list of these:
+
+{@ocaml mlx[
+  let price ~cents ~reduced () =
+    <p>
+      {float cents /. 100.} €
+      {if reduced then <b>for a few days</b> else <></>}
+    </p>
+
+  let menu links = <ul>{each links (fun (path, name) -> <li key={path}><a href={path}>{name}</a></li>)}</ul>
+]}
+
+[<>…</>] is several without an element around them, or nothing. What an item of a list is called stands in its [key]: so its elements stay its own when
+others come and go, with what a visitor has typed into them.
+
+{1 Events}
+
+[onClick], [onInput], [onSubmit], [onKeyDown] and all the others take what is to be done. {!Fur.target_value} is what the field has now:
+
+{@ocaml mlx[
+  let search ~look_for () =
+    let words = signal "" in
+    <form onSubmit={prevent_default (); look_for !words}>
+      <input value={!words} onInput={words := target_value ()} />
+    </form>
+]}
+
+[!s] reads a signal here and [s := v] sets it. For a [ref] of OCaml there are [r.contents] and [r.contents <- v].
+
+{1 Components}
+
+A module with a [make] is an element: [<Fox_card name="Ada" />] calls the [make] of [fox_card.mlx], or of a module [Fox_card] in the same file. [make] ends in [()], and
+what stands last in it is the markup:
+
+{@ocaml mlx[
+  module Fox_card = struct
+    let make ~name ?(age = 1) () =
+      let open_ = signal false in
+      <article>
+        <h2 onClick={open_ := not !open_}>{name}</h2>
+        {if !open_ then <p>{age} years old</p> else <></>}
+      </article>
+  end
+
+  let view = <section><Fox_card name="Ada" /><Fox_card name="Bo" age=3 /></section>
+]}
+
+- Above the markup runs once for each [<Fox_card />], when it appears. The markup runs again when a signal that it has read changes.
+- Its props are the current ones, wherever it uses them in the markup or in a handler. What is computed from a prop above the markup stays what it was: compute it in the
+  markup, or with {!Fur.memo}. The compiler warns where a signal is read above.
+- Another [key] makes it a new one, with everything from the start.
+- Without props and signals of its own, [let view = <p>…</p>] is all it takes.
+
+{1 Styles}
+
+{@ocaml skip[
+  [%%style {css|
+    .card { padding: 1rem }
+    .card:hover { border-color: var(--night) }
+  |css}]
+]}
+
+They are for the elements of this file. [fur styles] collects those of a whole app, see {{!page-app} An app}.

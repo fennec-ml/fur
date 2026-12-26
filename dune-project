@@ -19,7 +19,7 @@
 (source
  (github fennec-ml/fur))
 
-(license MIT)
+(license MIT "LGPL-2.1-only WITH OCaml-LGPL-linking-exception")
 
 (authors "Anonyfox")
 

@@ -1,4 +1,4 @@
-(** A file that is a component, [web/components/counter.mlx]:
+(** A file that is a component, [components/counter.mlx]:
 
     {[
       let make ~start () =

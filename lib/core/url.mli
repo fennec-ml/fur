@@ -1,33 +1,31 @@
-(** Query strings, built and parsed the same on the server and in the browser ([Fur.Url]): a link
-    carrying filter state, a [?next=] back to the page.
+(** Paths and queries, the same on both sides.
 
-    {[ <a href=(Fur.Url.with_query "/search" [ ("q", q); ("region", region); ("page", "") ])>…</a>
-       (* "/search?q=salt%20flats" — what is unset stays out of the URL *)
-       "/login?next=" ^ Fur.Url.encode here ]} *)
+    {@ocaml mlx[
+      let next ~words ~page () =
+        let address = Url.with_query "/search" [ ("q", words); ("page", string_of_int page) ] in
+        <a href={address}>More</a>
+      let back here = "/login?next=" ^ Url.encode here
+    ]} *)
 
-(** Percent-encode one URL component (a query value, a path segment): everything but RFC 3986's
-    unreserved [A-Z a-z 0-9 - _ . ~] becomes [%XX]. *)
+(** For a name in a path, or a value in a query: everything but letters, digits and [-._~] is escaped. *)
 val encode : string -> string
 
-(** The one form of a path, for however somebody wrote it: a slash at the beginning and none at the end, no empty name, [.] and [..]
+(** Back from there, with [+] as a space. What is no escape stays, and U+FFFD stands for bytes that are no UTF-8. *)
+val decode : string -> string
+
+(** ["k=v&…"]. A pair whose value is [""] is left out, so what nobody has chosen does not stand in the address. *)
+val query : (string * string) list -> string
+
+(** A path with a query, or the path alone if nothing is left of that. *)
+val with_query : string -> (string * string) list -> string
+
+(** The pairs of a query without its [?]. A name alone has the value [""]. *)
+val parse : string -> (string * string) list
+
+(** The one form of a path, however somebody wrote it: a slash at the beginning and none at the end, no empty name, [.] and [..]
     resolved, and escaped only what has to be. Two paths are the same if these are:
     {[ let () = assert (Url.plain "//tags/./gr\195\188n/" = "/tags/gr%C3%BCn") ]} *)
 val plain : string -> string
 
-(** [covers above path] — whether a plain path is [above] or below it: ["/admin"] covers ["/admin/users"], not ["/administrator"]. *)
+(** Whether a plain path is this one or below it: ["/admin"] covers ["/admin/users"], and not ["/administrator"]. *)
 val covers : string -> string -> bool
-
-(** Read [%XX] escapes and ['+'] as a space (the form-urlencoded convention); a malformed escape stays
-    literal, and U+FFFD stands for bytes that are no UTF-8. *)
-val decode : string -> string
-
-(** [query pairs] — ["k=v&…"], each side encoded. A pair whose value is [""] is left out: a filter at
-    its default does not clutter the URL. *)
-val query : (string * string) list -> string
-
-(** [with_query path pairs] — a link with query parameters: [path ^ "?" ^ query pairs], or [path] alone
-    when nothing is set. *)
-val with_query : string -> (string * string) list -> string
-
-(** A query string (without the [?]) → decoded pairs, in order; a bare key binds to [""]. *)
-val parse : string -> (string * string) list

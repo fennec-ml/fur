@@ -1,0 +1,3 @@
+let make () =
+  Head.title "About";
+  <p>Each page is a file, and the server makes HTML of it.</p>

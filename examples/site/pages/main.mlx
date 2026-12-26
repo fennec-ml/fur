@@ -1,0 +1,17 @@
+(* Where the app is, and the document around each of its pages. *)
+let base = ""
+let static = false
+
+let template (ctx : Doc.ctx) =
+  <html lang={Doc.lang ctx}>
+    <head>
+      <meta charset="utf-8" />
+      {Doc.head ctx}
+      <link rel="stylesheet" href="/theme.css" />
+      <style>{Doc.styles ctx}</style>
+    </head>
+    <body>
+      <div id="app">{Doc.outlet ctx}</div>
+      {Doc.scripts ctx}
+    </body>
+  </html>

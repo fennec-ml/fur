@@ -2,7 +2,6 @@
 
 (library
  (name den)
- (package fur)
  (wrapped false)
  (modules den)
  (libraries fur)
@@ -19,7 +18,6 @@
 
 (library
  (name browser_tests)
- (package fur)
  (modules browser_test)
  (libraries den fur fur.server hunt)
  (inline_tests

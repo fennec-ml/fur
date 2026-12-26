@@ -1,6 +1,6 @@
 (** The styles that stand in the files of components, each for the elements of its own file only.
 
-    {[
+    {@ocaml skip[
       [%%style {css|
         .card { padding: 1rem }
         .card:hover { translate: 0 -2px }

@@ -1,0 +1,31 @@
+; An app made of files: a page is a file in pages/. The server's program writes them all as HTML, for any host of static files.
+
+(rule
+ (target styles.ml)
+ (deps
+  (glob_files_rec components/*.mlx)
+  (glob_files_rec pages/*.mlx))
+ (action
+  (run %{bin:fur} styles styles.ml components pages)))
+
+(executable
+ (name site)
+ (modules site styles)
+ (libraries fur fur.server pages components))
+
+(executable
+ (name browser)
+ (modules browser)
+ (modes js)
+ (libraries fur.client pages))
+
+; dune build @examples/site/runtest
+
+(library
+ (name site_test)
+ (modules site_test)
+ (libraries hunt)
+ (inline_tests
+  (deps site.exe browser.bc.js theme.css))
+ (preprocess
+  (pps hunt.ppx)))

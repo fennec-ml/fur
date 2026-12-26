@@ -48,8 +48,8 @@ let%fixture is_told ~that path text =
   if not told then Printf.eprintf "%s\nthe browser gets:\n%s\n" text browser;
   told
 
-let%fixture of_weather ?keeps text = is_clean ?keeps "web/components/weather.mlx" text
-let%fixture weather_is_told ~that text = is_told ~that "web/components/weather.mlx" text
+let%fixture of_weather ?keeps text = is_clean ?keeps "components/weather.mlx" text
+let%fixture weather_is_told ~that text = is_told ~that "components/weather.mlx" text
 let%fixture with_view text = text ^ "\nlet view = Fur.text (Data.value now)"
 
 let%test "a fetcher stays on the server, however the call is written" =
@@ -120,12 +120,12 @@ let now = Data.local "weather" ~fallback:(Weather.degrees 0) (Data.Server_only.f
 
 let%test "a component without a fetcher is copied as it is" =
   let text = {|let longest = 500 let () = print_string "both" let view = Fur.text "hello"|} in
-  let browser = side ~browser:true "web/components/plain.mlx" text in
-  browser = side ~browser:false "web/components/plain.mlx" text && Hunt_unit.contains browser "longest = 500"
+  let browser = side ~browser:true "components/plain.mlx" text in
+  browser = side ~browser:false "components/plain.mlx" text && Hunt_unit.contains browser "longest = 500"
 
 let%test "what another file may use stays, and what is gone says so" =
   let browser =
-    side ~browser:true "web/components/weather.mlx"
+    side ~browser:true "components/weather.mlx"
       {|let key = "sk-secret" let title = "Weather"
 let now = Data.local "weather" ~fallback:"…" (Data.Server_only.fn (fun () -> ask key))
 let make () = Fur.text (Data.value now)|}
@@ -162,5 +162,5 @@ let view = |} ^ view in
   && of_weather ~keeps:[ "let small = 1" ] (text "Note.(label small)")
 
 let%test "the document shell of an app stays on the server" =
-  is_clean ~keeps:[ {|let base = "/shop"|}; "let template _ = Fur.raw" ] "web/apps/shop/main.mlx"
+  is_clean ~keeps:[ {|let base = "/shop"|}; "let template _ = Fur.raw" ] "shop/main.mlx"
     {|let base = "/shop" module Shell = struct let make _ = Fur.text "secret" end let template = Shell.make|}

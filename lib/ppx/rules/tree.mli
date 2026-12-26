@@ -31,5 +31,5 @@ val warning : loc:location -> string -> string -> attribute
 (** Where the file is, as its author sees it, also after the [.mlx] was read. [""] if nobody knows. *)
 val file : structure -> string
 
-(** [add_note] for [web/methods/add_note.mlx]. *)
+(** [add_note] for [notes/add_note.mlx]. *)
 val name_of_file : structure -> string

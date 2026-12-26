@@ -1,0 +1,5 @@
+let make () =
+  let name = param_or "name" "" in
+  if not (List.mem name Den.all) then raise Missing;
+  Head.title name;
+  <p>{name} sleeps by day.</p>

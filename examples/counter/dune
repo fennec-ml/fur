@@ -1,6 +1,5 @@
 (library
- (name components)
- (wrapped false)
+ (name counter)
  (modules counter)
  (libraries fur)
  (flags (:standard -open Fur))
@@ -9,7 +8,7 @@
 (executable
  (name index)
  (modules index)
- (libraries components fur)
+ (libraries counter fur)
  (flags (:standard -open Fur))
  (preprocess (pps fur.ppx)))
 
@@ -17,7 +16,7 @@
  (name browser)
  (modules browser)
  (modes js)
- (libraries components fur fur.client)
+ (libraries counter fur fur.client)
  (flags (:standard -open Fur))
  (preprocess (pps fur.ppx)))
 

@@ -1,0 +1,9 @@
+# 0.1.0
+
+The first release. Fur was the components of the framework Fennec, and is there for every program now.
+
+- Components in `.mlx` files, OCaml with JSX, whose elements and attributes the compiler checks.
+- Signals, and a page that changes only where something is different.
+- The server renders at hundreds of megabytes per second, on all cores, and the browser takes over what is there with 25 KB of JavaScript.
+- A router with checked links, the head of a page, data that comes with it, islands, scoped styles, and mails.
+- The program `fur`, by which dune reads `.mlx` and makes routes and styles, and a reader for Merlin.

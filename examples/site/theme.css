@@ -1,0 +1,4 @@
+:root { --sand: #d9a565; --night: #2a1f3d }
+body { max-width: 40rem; margin: 3rem auto; font-family: system-ui; color: var(--night) }
+nav { display: flex; gap: 1rem }
+.here { font-weight: bold }

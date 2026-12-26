@@ -1,684 +1,544 @@
-(** Components for the server and the browser: signals, views, rendering to HTML, hydration, a router, the head of the page and its data.
+(** Components for the server and the browser: signals, markup, a router, the head of a page and its data.
 
-    A program opens this module, or has [-open Fur] in its flags, and writes its components in [.mlx] files, which are OCaml with JSX.
-    The server renders them with {!to_html}, or a whole app with [Fur_ssr] of [fur.server]; the browser takes over what is there with
-    [Fur_csr] of [fur.client].
+    A component is a function that gives markup. What stands before the markup runs once, when the component appears; the markup runs
+    again whenever a signal that it reads has changed.
 
-    {2 The component shape — ONE function returning JSX}
-
-    A component is, at runtime, a SETUP thunk returning a RENDER thunk ({!comp} takes
-    [unit -> (unit -> vnode)]). The boundary is the same as Solid/Svelte's "component body runs
-    once, reactivity lives in the markup":
-    - {b SETUP runs ONCE} per mounted instance — every [let … in] (and [let open … in], a
-      [let () = …] side effect) in the body: create {!signal}s, subscribe to something, {!on_mount},
-      derive-once values.
-    - {b RENDER re-runs} whenever a signal it {!get}s changes — and the render is the {b trailing
-      expression of the body}. The same code drives SSR and post-hydration interactivity.
-    - {b PROPS stay live} (React/Vue-identical): when a parent re-renders [<Lane cards=(…)/>], the
-      kept [Lane] instance gets the new [cards] — its render re-runs with them and every function
-      its setup defined sees them — while its setup (state, subscriptions, timers) does NOT re-run.
-      A plain value the setup derives from a prop ([let n = List.length cards in]) is the mount-time
-      snapshot, exactly like Vue's destructured props: derive it in the markup or a {!memo}. To
-      start a child over (fresh setup) when something changes, give it a [key] that changes.
-
-    In a [.mlx] file the author writes the render as that trailing expression and the fur ppx
-    emits the [fun () ->] wrapper — there is NO manual render-thunk split:
-
-    {[
-      (* the .mlx source — what userland writes: setup above, render JSX trailing. The markup is
-         JSX-identical: bare text is text, {expr} interpolates a value, <Component/> nests. *)
-      let make ?(label = "count") () =
-        let count = signal 0 in              (* SETUP — runs once per <Counter/> *)
-        <span className="counter">           (* RENDER — re-runs on `count` change *)
-          {label ^ ": "}
-          <button onClick=(count -= 1)>−</button>
-          <span className="count">{!count}</span>
-          <button onClick=(count += 1)>+</button>
-        </span>
+    {@ocaml mlx[
+      let make ~start () =
+        let count = signal start in
+        <p>
+          <button onClick={count -= 1}>−</button>
+          <output>{!count}</output>
+          <button onClick={count += 1}>+</button>
+        </p>
     ]}
 
-    Resolution rules:
-    - {b [let make … () = <trailing render>]} — a component whose param list ends in [()] (the
-      instance contract; the JSX desugar always calls [make ~props ()]). The ppx wraps the
-      trailing expression as the render thunk. The explicit [let make … () = … fun () -> <jsx>]
-      shape still compiles unchanged (it is detected as already-thunked) — migration is opt-in.
-    - {b [let view = <jsx>]} — a component with NO local state: module-level [view] (+ any
-      module-level setup bindings) is folded into the same [make] for you.
-    - {b [let make ctx = <html>…]} — a non-unit final parameter is a server-only document shell
-      (a plain [ctx -> vnode]), NEVER wrapped: the full-power escape hatch.
+    [<Counter start=3 />] puts it into another one. Such files end in [.mlx] and have [-open Fur] in their flags; {!page-markup} has all of
+    their language. The server renders with {!to_html}, or a whole app with [Fur_ssr] of [fur.server]. The browser takes over what is there
+    with [Fur_csr] of [fur.client]. *)
 
-    {b The one footgun} (the same one Solid has): a setup [let x = get s in …] computes [x] ONCE
-    at mount, so it is NOT reactive. Read the signal IN the markup ([(get s)] / [(!s)]) or use a
-    {!memo}. The ppx emits a non-fatal warning on exactly that pattern (a setup binding whose RHS
-    is a bare tracking read [get s] / [!s]); {!peek} (a deliberate snapshot) never warns.
+(** {1 Signals} *)
 
-    {2 JSX surface in a [.mlx] component file}  (JSX-identical; pure ppx + pre-pass, no type-safety loss)
-
-    The markup is the React/Svelte surface a frontend developer already knows — bare text, [{expr}]
-    interpolation, [<Component/>], scoped [[%%style]] — with full OCaml type safety underneath. The
-    child-text surface is {b exactly HTML/JSX, with no surprise}: whitespace collapses
-    (HTML rule), [{expr}] is the one value escape (JSX rule), a literal [{] or [<letter] must be escaped
-    or quoted (JSX rule), and a literal [(] is just text. The one-line table:
-    {v
-      whitespace collapses / trims  → HTML-standard
-      {expr} is the value escape     → JSX-standard ({} is the ONLY escape)
-      { and <letter need escaping    → JSX-standard
-      ( ) and prose punctuation      → plain text (no escape — JSX adds none either)
-    v}
-    - {b bare text is text}: [<h1>Welcome to the den 🦊</h1>], [<a>Sign in</a>] ([in] is an OCaml
-      keyword, yet it reads fine: child text is quoted before the parser sees it). A
-      literal [(] is text like any other character:
-      [<p>Call us (now) — it's free!</p>] needs no quoting. Whitespace collapses/trims like JSX (source
-      indentation between elements is dropped; inline runs collapse to one space).
-    - {b [{expr}] interpolates a VALUE} (JSX-identical) — auto-wrapped in {!node}, so an
-      [int]/[float]/[string]/[vnode] all render and userland never writes [node]:
-      [<span>{!count}</span>], [<span>{label ^ ":"}</span>], [<h3>{(Data.value info).name}</h3>].
-    - {b [{expr}] is ALSO how you nest a list/conditional/match whose body is itself JSX} (JSX-identical:
-      [{}] is the single escape for values AND control flow) — a child that evaluates to a [vnode list]
-      (an [each] / [List.map]) auto-wraps in {!frag}, so the idiom is [{each xs (fun x -> …)}] — no
-      [frag], no [Array.to_list] for a list — and a conditional is [{if !ready then <ul>…</ul> else
-      <p>…</p>}], a match [{match x with … -> <span>…</span>}]. Nested JSX inside the [{…}] gets the same
-      bare-text treatment, to any depth.
-    - {b [ "string" ] quoted text is the escape hatch} for text that must contain a literal [{] or
-      [<letter] (JSX-standard), or significant edge/double whitespace (HTML collapses it, so quoting is
-      the HTML-standard way to force it — e.g. ["✉  Dev mailbox"] keeps the double space). A literal
-      [(] does NOT need it.
-    - [!s] reads a signal and [s := v] writes it — the [.mlx] sugar for [(get s)] and [set s v], so a
-      signal reads/writes with OCaml's native [!]/[:=] (a real ref uses [.contents] / [.contents <- v]);
-    - [attrs=(expr)] on a plain element SPREADS an [attr list] into the element's attributes (React's
-      [{...spread}]) — e.g. [<input attrs=(Form.input_attrs Fields.email) name="email" />] drops the
-      HTML5 constraints of a form ([required]/[maxlength]/[type=email]) straight onto the input.
-      Repeatable; the spread merges after the element's own labeled attrs. (On a {!comp} it stays a
-      normal [attrs] prop.) Attribute values accept [{expr}] too: [<input value={draft} />].
-    - {b Attribute NAMES are their literal HTML spelling} — [href], [name], [value], [rel], [id], and
-      even the ones whose HTML name is an OCaml keyword: [class], [for], [type], [method], [open], [as], …
-      all work. So you write HTML: [<input type="email">], [<label for="email">], [<details open=true>],
-      [<link rel="preload" as="script">]. A keyword the element doesn't type ([<div in="x">]) is a
-      clear error — your cue to use [attrs=[Fur.attr "in" "x"]] (also how any
-      hyphenated name like [hx-post] is written). Events are camelCase ([onClick]); [data_x]/[aria_x] lower
-      to [data-x]/[aria-x]. A component's (uppercase-tag) props are NOT aliased — they are your OCaml labels.
-    - {b Comments} are ordinary OCaml [(* … *)] and work anywhere in the markup — between children,
-      between elements, inside a [{…}]. There is no separate JSX comment syntax.
-
-    The component above desugars to the runtime API below ([h]/{!node}/{!comp}/{!get}) — the ppx
-    emits the [fun () ->] render thunk that wraps the trailing JSX:
-
-    {[
-      let make ?(label = "count") () =
-        let count = signal 0 in
-        fun () ->
-          h "span" [ class_ "counter" ]
-            [ text (label ^ ": ");
-              h "button" [ on "click" (fun () -> count -= 1) ] [ text "−" ];
-              h "span" [ class_ "count" ] [ node (get count) ];
-              h "button" [ on "click" (fun () -> count += 1) ] [ text "+" ] ]
-    ]} *)
-
-(** {1 Reactivity} *)
-
-(** A reactive value of type ['a]. Reading it inside a {!watch} or {!comp} body automatically
-    tracks it as a dependency; writing it re-runs every dependent effect synchronously.
-
-    This is the primitive for local client-side UI state: counters with +/- buttons, toggles,
-    input text, selected tabs, optimistic form state, and other values owned by one component or
-    page. Data that comes from a server by itself is best a signal, too: whoever receives it calls {!set}. *)
+(** A value that changes, and those who read it know. What one component knows by itself is one: a counter, an open menu, a draft. What
+    comes from a server by itself is best one, too, and whoever receives it calls {!set}. *)
 type 'a signal
 
-(** [signal ?eq init] — create a local reactive signal with initial value [init]: a component's local
-    state (a counter, a boolean toggle, a form field), re-rendering what reads it when it changes. An SSR page
-    renders its initial value; it is live in the browser after hydration. [eq] is the
-    equality predicate used to suppress spurious re-runs (default: structural [=], falling back to
-    physical equality for a value [=] can't compare — one holding a closure — so it never raises). A typical
-    interactive widget creates [let count = signal 0], renders [get count] (or [!count] in [.mlx]), and
-    updates it from click handlers with {!set} (or [count := v] in [.mlx]), {!update}, [+=], or [-=]. This is
-    Fur's local state, for what one component alone knows. *)
+(** [signal v]. A {!set} to something equal is no change. Equal is what [=] says, or for a value with a function in it, the same one;
+    [eq] decides otherwise. *)
 val signal : ?eq:('a -> 'a -> bool) -> 'a -> 'a signal
 
-(** Read the current signal value WITHOUT registering it as a dependency. Use inside effects
-    that need the current value but must not re-run when it changes. *)
-val peek : 'a signal -> 'a
-
-(** Read the signal value, registering it as a dependency of the enclosing reactive context
-    ({!watch} or {!comp}). In a [.mlx] file the fur ppx accepts [!s] as the sugar for [get s] and
-    [s := v] for [set s v] (in a JSX value child [(!count)], an attribute [value=(!draft)], an
-    [onClick={s := v}], or an ordinary expression) — so a signal reads and writes with OCaml's native
-    [!]/[:=]. Signals are not OCaml refs: a real ref in a [.mlx] is read with [r.contents] and written
-    with [r.contents <- v] — the [!]/[:=] pair belongs to signals. *)
+(** Read it, and run again when it changes: the markup of a component does, and so does {!watch}. In an [.mlx] file it is [!s]. *)
 val get : 'a signal -> 'a
 
-(** Set the signal to a new value; notifies dependents synchronously. Use from browser event
-    handlers for local UI interactions such as button clicks. In a [.mlx] file [s := v] is the sugar. *)
+(** Read it, and do not run again. *)
+val peek : 'a signal -> 'a
+
+(** In an [.mlx] file it is [s := v]. {!peek} has the new value at once. The page of a browser changes once, after the handler of the event,
+    however much that has set. *)
 val set : 'a signal -> 'a -> unit
 
-(** [update s f] — set [s] to [f (peek s)]: a read-modify-write that does not track [s].
-    This is the usual form for counters and other incremental local state. *)
+(** [update s f] sets it to [f] of what it is. *)
 val update : 'a signal -> ('a -> 'a) -> unit
 
-(** [watch f] runs [f] immediately, tracking every {!get} inside it, then re-runs
-    automatically whenever any tracked signal changes. Returns a stop function: call it to
-    detach the effect permanently. *)
-val watch : (unit -> unit) -> (unit -> unit)
-
-(** [flush_sync f] runs [f] with signal writes batched, then SYNCHRONOUSLY flushes every pending
-    re-render before returning (React [flushSync]-style). Inside [f] each {!set} only marks its
-    dependents dirty and defers; when [f] returns, all dependent effects have re-run and the DOM
-    reflects the final state. Use it when code must observe the post-write DOM in the same tick
-    (otherwise the browser flush is a microtask). Nestable: only the outermost call flushes.
-
-    Writes that re-render the same component collapse to a single pass — so [flush_sync] is also
-    the explicit way to batch N writes (e.g. resetting several fields) into one render. *)
-val flush_sync : (unit -> unit) -> unit
-
-(** [batch f] groups the signal writes in [f] so dependents re-render once, like {!flush_sync}
-    but read as "batch these writes" rather than "force a synchronous flush". Identical behavior;
-    nestable. *)
-val batch : (unit -> unit) -> unit
-
-(** [memo ?eq f] is a derived, cached signal: [f] is a pure computation over other signals, and
-    {!get} on the result returns its last value, recomputing lazily on first read after any
-    dependency changed. Reading the memo many times between changes recomputes [f] at most once,
-    and with batching it recomputes once per flush — so it is glitch-free and cheaper than a bare
-    [get] that re-derives every read. [eq] (default structural, physical for a value holding a
-    closure) suppresses downstream re-runs when the recomputed value is unchanged. *)
-val memo : ?eq:('a -> 'a -> bool) -> (unit -> 'a) -> 'a signal
-
-(** [s += n] — increment an int signal by [n]. Sugar for [update s (( + ) n)]. *)
 val ( += ) : int signal -> int -> unit
-
-(** [s -= n] — decrement an int signal by [n]. *)
 val ( -= ) : int signal -> int -> unit
 
-(** {1 Lifecycle} *)
+(** A signal that is computed from others. It is computed again when somebody reads it after one of them has changed, and once for all
+    who read it. *)
+val memo : ?eq:('a -> 'a -> bool) -> (unit -> 'a) -> 'a signal
 
-(** [true] when running in the browser (js_of_ocaml context); [false] in native/SSR.
-    Set by the runtime on hydration start; mutable so tests can override. *)
-val is_browser : bool ref
+(** Runs this now, and again whenever a signal that it reads has changed. It ends with the component, or with what it gives. *)
+val watch : (unit -> unit) -> unit -> unit
 
-(** [on_mount f] schedules [f] to run once immediately after the enclosing component's DOM
-    is first inserted (browser-only; no-op in SSR). Use for subscriptions, focus, and
-    one-time setup that requires a live DOM. *)
+(** Everything that is set in here is one change, and it is on the page when this returns. *)
+val batch : (unit -> unit) -> unit
+
+(** {!batch}, for whoever wants to see the page changed. *)
+val flush_sync : (unit -> unit) -> unit
+
+(** {1 The life of a component}
+
+    Call these before the markup. On a server they do nothing. *)
+
+(** Once, when its elements are in the page. *)
 val on_mount : (unit -> unit) -> unit
 
-(** [on_cleanup f] registers [f] to run when the enclosing component unmounts — the
-    structural teardown for subscriptions registered via {!on_mount} or {!watch}. *)
+(** When it goes. *)
 val on_cleanup : (unit -> unit) -> unit
 
-(** [every secs f] — run code periodically on the client: [f] every [secs] seconds for as long as the
-    enclosing component is mounted (Meteor's [Meteor.setInterval], torn down on unmount). Call it in a
-    component's setup. Browser-only: SSR never ticks. A heartbeat, a clock, a poll of something that can't push. *)
+(** [every 60. f] runs [f] periodically, every so many seconds, as long as the component is there. *)
 val every : float -> (unit -> unit) -> unit
 
-(** [after secs f] — run [f] once, [secs] seconds from now (Meteor's [Meteor.setTimeout]). Fire and
-    forget, in setup or an event handler: a "Copied!" that fades is
-    [after 1.5 (fun () -> copied := false)]; one firing after its component unmounted just writes a
-    signal nobody reads. Never fires on the server. *)
+(** [after 1.5 f] runs [f] once, so many seconds from now. A handler may call it, too: [copied := true; after 1.5 (fun () -> copied := false)]. *)
 val after : float -> (unit -> unit) -> unit
 
-(** [on_scroll f] — run [f] whenever the window scrolls or resizes, at most once per animation frame,
-    and once on the first frame — for as long as the enclosing component is mounted. Call it in setup;
-    read the geometry with {!Browser.rect} / {!Browser.viewport}: a reading-progress bar is
-    [on_scroll (fun () -> Option.iter (fun r -> progress := …r.top…) (Browser.rect "#essay"))].
-    Browser-only. *)
+(** When the window scrolls or changes its size, at most once for each frame, and once in the beginning. {!val:Browser.rect} says where
+    things are then. *)
 val on_scroll : (unit -> unit) -> unit
 
-(** [on_key f] — page-wide keyboard shortcuts: [f key] for each key pressed anywhere on the page for as
-    long as the enclosing component is mounted ([key] spelled as {!key} spells it: ["/"], ["j"],
-    ["Escape"], ["ArrowDown"]). Call it in a component's setup. A key typed into a field (an input, a
-    textarea, a select, contenteditable) is text, not a shortcut, and a chord with Ctrl, Cmd or Alt
-    belongs to the browser — neither reaches [f]. Escape always does, so a field can be left by
-    keyboard. Inside [f], {!prevent_default} keeps the browser's own action from happening too (["/"]
-    opening Firefox's quick find). Browser-only: SSR registers nothing.
-
-    {@ocaml skip[
-      let () = on_key (function
-        | "/" -> prevent_default (); Browser.focus "[data-search]"
-        | "j" -> cursor += 1
-        | "k" -> cursor -= 1
-        | _ -> ())
+(** Keyboard shortcuts of the whole page: it gets the {!key} of each that is pressed. Whoever types into a field, or holds Ctrl, Cmd or Alt,
+    means something else, and it does not hear of that; of Escape it always does.
+    {[
+      let shortcuts () =
+        on_key (function
+          | "/" -> prevent_default (); Browser.focus "#search"
+          | "Escape" -> Browser.focus "main"
+          | _ -> ())
     ]} *)
 val on_key : (string -> unit) -> unit
 
-(** Flush all pending {!on_mount} callbacks — called by the reconciler after a batch of DOM
-    mutations, before returning control to the app. Not for userland code. *)
-val flush_mounts : unit -> unit
+(** {1 The event that is being handled}
 
-(** {1 Ambient event (read inside DOM event handlers)} *)
+    For the handler of an event, as [onInput={name := target_value ()}]. *)
 
-(** The current input value ([event.target.value]) — valid only inside a DOM event handler. *)
+(** What is in the field. *)
 val target_value : unit -> string
 
-(** The current checkbox state ([event.target.checked]) — valid only inside a DOM event handler. *)
+(** Whether the box is checked. *)
 val target_checked : unit -> bool
 
-(** The key string ([event.key]) — valid only inside a keyboard event handler. *)
-val key : unit -> string
-
-(** Ctrl + Enter (or Cmd + Enter) submits a textarea: [chord ()] — was Ctrl, Cmd (Meta) or Alt held
-    during the current event? [onKeyDown=(if key () = "Enter" && chord () then send ())]. React's
-    [e.ctrlKey || e.metaKey || e.altKey]. Valid inside an event handler; [false] on the server. *)
-val chord : unit -> bool
-
-(** Call [event.preventDefault()] on the current event — suppress the browser's default action. *)
-val prevent_default : unit -> unit
-
-(** Drag and drop: in an [onDragStart] handler, put what is being dragged on the drag — an id, say
-    ([set_drag_data card.id]); the element needs [draggable=true]. A drop target's [onDragOver] calls
-    {!prevent_default} to accept the drop, and its [onDrop] reads the id back with {!drag_data}. (Firefox
-    starts no drag without data, so always set it.) *)
-val set_drag_data : string -> unit
-
-(** The dragged data inside an [onDrop] handler — what [onDragStart]'s {!set_drag_data} put there ([""]
-    when the drop carries none, e.g. a file dragged in from outside). *)
-val drag_data : unit -> string
-
-(** A numeric property of the event's target — [target_number "scrollTop"] in an [onScroll] handler
-    (React's [e.currentTarget.scrollTop]), ["selectionStart"] in an input's. [0.] when absent; valid
-    only inside a DOM event handler. *)
+(** A property of the element that is a number: [target_number "scrollTop"]. *)
 val target_number : string -> float
 
-(** Browser-only side effects, like storing data in the browser ([localStorage]: {!Browser.local_get} /
-    [local_set] / [local_remove]). SSR stubs are no-ops or return safe defaults. *)
+(** ["a"], ["Enter"], ["ArrowDown"]. *)
+val key : unit -> string
+
+(** Whether Ctrl, Cmd or Alt is held: [onKeyDown={if key () = "Enter" && chord () then send ()}]. *)
+val chord : unit -> bool
+
+(** Keeps the browser from doing what it does by itself: send a form, follow a link, refuse a drop. *)
+val prevent_default : unit -> unit
+
+(** Drag and drop: [onDragStart] says what is being dragged, [onDragOver] accepts it with {!prevent_default}, and [onDrop] gets it from
+    {!drag_data}. The element needs [draggable=true]. *)
+val set_drag_data : string -> unit
+
+(** [""] if it comes from somewhere else, as a file does. *)
+val drag_data : unit -> string
+
+(** What only a browser has. On a server these do nothing, or give [None]. *)
 module Browser : sig
-  (** [focus selector] focuses the first element matching [selector] and selects an input's text — the
-      ["/"] that jumps to search. No-op in SSR or when nothing matches. *)
+  (** Each of these takes a CSS selector, and means the first element that it finds. This one selects what is in a field, too. *)
   val focus : string -> unit
 
-  (** Read a value from [localStorage]; [None] when absent or in SSR. *)
-  val local_get : string -> string option
-
-  (** Write a value to [localStorage]. No-op in SSR. *)
-  val local_set : string -> string -> unit
-
-  (** Remove a key from [localStorage]. No-op in SSR. *)
-  val local_remove : string -> unit
-
-  (** [scroll_to selector top] sets the [scrollTop] of the first element matching [selector] — jump a
-      feed back to its newest entry, say. No-op in SSR or when nothing matches. *)
+  (** To so many pixels from its top. *)
   val scroll_to : string -> float -> unit
 
-  (** An element's box, viewport-relative ([getBoundingClientRect]): [top < 0] once it starts
-      scrolling past the top edge. *)
   type rect = { left : float; top : float; width : float; height : float }
 
-  (** [rect selector] — the box of the first element matching [selector]; [None] in SSR or when
-      nothing matches. *)
+  (** Where it is, from the corner of what is visible. *)
   val rect : string -> rect option
 
-  (** The window's inner [(width, height)]; [(0., 0.)] in SSR. *)
+  (** The width and the height of the window. *)
   val viewport : unit -> float * float
 
-  (** [copy text k] — put [text] on the clipboard (with the [execCommand] fallback for browsers or
-      contexts without the Clipboard API), then [k ok]: [copy quote (fun ok -> copied := ok)]. No-op
-      in SSR. *)
+  (** What this browser remembers: its [localStorage]. *)
+  val local_get : string -> string option
+
+  val local_set : string -> string -> unit
+  val local_remove : string -> unit
+
+  (** Copy a text to the clipboard, and hear whether it has arrived. *)
   val copy : string -> (bool -> unit) -> unit
 
-  (** [save_image selector filename] — download the first [<img>] matching [selector] as a PNG
-      ([filename]), drawn through a canvas (same-origin or CORS-enabled images). No-op in SSR or
-      before the image has loaded. *)
+  (** [save_image "#card img" "card.png"] downloads what an [img] shows. *)
   val save_image : string -> string -> unit
 end
 
-(** {1 Virtual DOM} *)
+(** {1 Markup}
 
-(** An immutable virtual DOM node — element, text, fragment, or component output.
-    Compared structurally by the reconciler to compute minimal DOM patches. *)
+    What an [.mlx] file writes as elements. *)
+
 type vnode
-
-(** An element attribute or event listener, constructed with {!attr}, {!class_}, or {!on}. *)
 type attr
 
-(** A text node. *)
 val text : string -> vnode
 
-(** A verbatim HTML fragment inserted as-is (for pre-rendered templates or dynamic markup).
-    Skipped by the reconciler's structural diff. *)
+(** HTML as it is. Only a server can render it: a browser shows it as text, so nothing gets into a page that way. *)
 val raw : string -> vnode
 
-(** A fragment: multiple sibling nodes with no wrapper element. Three ways it appears in [.mlx], all
-    lowering here: the explicit JSX form [<>…</>]; automatically around a child that evaluates to a
-    [vnode list] (an {!each} / [List.map] or any [{expr}] returning a list — see {!node}), so userland
-    writes [{each xs f}] never [frag (each xs f)]; and around a multi-root [let view = <a/> <b/>]. Use
-    [<>…</>] for a helper that returns several siblings (e.g. a shared document [<head>]). *)
+(** Several, without an element around them: [<>…</>]. *)
 val frag : vnode list -> vnode
 
-(** [h ?key tag attrs children] — an HTML element. [key] is the reconciler's stable identity
-    hint for list items (prefer {!with_key} when constructing from a list). *)
+(** [h "a" [ attr "href" "/" ] [ text "Home" ]] is [<a href="/">Home</a>]. *)
 val h : ?key:string -> string -> attr list -> vnode list -> vnode
 
-(** [comp ~cid ?key f] — a component. [cid] is its stable string identity used by the
-    reconciler to match across renders. [f ()] is called once; it returns the render thunk
-    that re-runs on signal changes. *)
-val comp : cid:string -> ?key:string -> (unit -> (unit -> vnode)) -> vnode
-
-(** [props ~eq p k] — what the fur ppx makes a component [make] with props call first (userland
-    never writes it): [p] (the props, a tuple) lives in a per-instance cell handed to [k], the
-    component's setup. Setup still runs ONCE per mounted instance; when the parent re-renders and
-    the reconciler KEEPS the instance, the new props land in the cell instead of a second setup — so
-    the render, and every function the setup defines, see the props the parent passes NOW (the
-    React/Vue expectation). A plain value the setup derives from a prop ([let n = List.length cards])
-    is computed once, at mount — derive it in the markup or a {!memo} to follow the prop. [eq]
-    decides "unchanged" (the ppx emits field-wise [==]), skipping a needless re-render. *)
-val props : eq:('p -> 'p -> bool) -> 'p -> ('p signal -> unit -> vnode) -> unit -> vnode
-
-(** [on event handler] — an event-listener attribute. [event] is the DOM event name
-    (e.g. ["click"]); [handler] is called synchronously on each event. *)
-val on : string -> (unit -> unit) -> attr
-
-(** [attr name value] — an HTML attribute (e.g. [attr "href" "/about"]). *)
 val attr : string -> string -> attr
-
-(** [class_ name] — shorthand for [attr "class" name]. *)
 val class_ : string -> attr
 
-(** [node v] — what [{expr}] in a [.mlx] file becomes: an [int], a [float], a [string], markup, or a list of these as a
-    child of {!h}. The ppx writes it, so userland never does, and markup stays as it is.
-    @raise Invalid_argument for anything else: a record, an option, a function. The message says what it was. Only a
-    constant constructor cannot be told from an int: [None] and [false] are ["0"], [true] is ["1"]. *)
-val node : 'a -> vnode
+(** [on "click" f] *)
+val on : string -> (unit -> unit) -> attr
 
-(** Draw SVG in a component — a chart, an icon, a diagram: write [<svg>], [<g>], [<rect>], [<path>],
-    [<circle>], [<line>], [<text>] … in [.mlx] like any element ([stroke-width] or [strokeWidth] alike),
-    created in the SVG namespace and server-rendered in the first frame:
-    [<svg viewBox="0 0 100 20"><rect x=(i * 24) width=(w) height=(12) fill="currentColor" /></svg>].
-    [num v] is what a geometry attribute's value becomes: an [int] ([12]), a [float] ([0.5]; [40.] is
-    ["40"]) or a [string] (["50%"]) — so numbers need no [string_of_*]. Floats render as markup writes
-    them in {!node} too: a child [{3.}] is ["3"], never OCaml's ["3."]. *)
-val num : 'a -> string
-
-(** [skey v] — coerce a stable key to a string ([int] or [string]). *)
-val skey : 'a -> string
-
-(** [each xs f] — render a list of items in a component: [List.map f xs] accepting a mixed-type list
-    via coercion, the one idiom for rendering a dynamic list of children. In [.mlx] a child [{each xs f}] is auto-wrapped in
-    {!frag} (so no [frag]); for an array, convert at the call site with [Array.to_list]
-    ([{each (Array.to_list arr) f}]) — one [each] typed over both list and array is not
-    expressible in OCaml without modular implicits. *)
+(** For a list whose items come and go. In a loop each has its key, [<li key={fox.id}>], and keeps its elements and its state wherever it
+    moves. *)
 val each : 'a list -> ('a -> 'b) -> 'b list
 
-(** Attach a stable reconciler key to an existing vnode (use when [h ~key] is inconvenient,
-    e.g. on a component returned by a helper function). *)
 val with_key : string -> vnode -> vnode
 
-(** Serialize a vnode tree to HTML markup (SSR). Does NOT prepend a doctype. *)
+(** {2 What the ppx writes} *)
+
+(** [comp ~cid setup] is a component: [setup ()] once, and what that gives for each render. Two with the same [cid] in the same place are
+    the same one. *)
+val comp : cid:string -> ?key:string -> (unit -> unit -> vnode) -> vnode
+
+(** The props of a component, as a signal, so it has the new ones when its parent renders again. *)
+val props : eq:('p -> 'p -> bool) -> 'p -> ('p signal -> unit -> vnode) -> unit -> vnode
+
+(** An [{expression}] between tags: an [int], a [float], a [string], markup, or a list of these.
+    For anything else it raises [Invalid_argument], and says what it was. A constant constructor cannot be told from an [int]. *)
+val node : 'a -> vnode
+
+(** A number as the attribute of a drawing has it: [12], [0.5], or [40] for [40.]. A [string] stays. *)
+val num : 'a -> string
+
+(** A key, of an [int] or a [string]. *)
+val skey : 'a -> string
+
+(** {1 To HTML} *)
+
 val to_html : vnode -> string
 
-(** [to_html_of make] — SSR-render a COMPONENT to HTML: run its setup ([make ()]), then its render
-    thunk ([… ()]) once, and serialize the result. This is the component-shape double-apply
-    ([make () ()]) folded into one call, so an inline component test reads
-    [str_contains (to_html_of make) "…"] instead of spelling the two units. Props come first:
-    [to_html_of (make ~label:"Body")]. *)
+(** Of a component, for its tests: [to_html_of (Counter.make ~start:3)]. *)
 val to_html_of : (unit -> unit -> vnode) -> string
 
-(** Like {!to_html}, but for each element it merges the declarations returned by [style] into that
-    element's inline [style] attribute (the stylesheet decls go first, so an explicit inline [style=]
-    still wins). [style] sees the element's tag and its plain string attributes. This is the generic
-    seam the email CSS inliner builds on — it has no email knowledge of its own. *)
-val to_html_styled : style:(tag:string -> attrs:(string * string) list -> string option) -> vnode -> string
-
-(** [document root] — serialize the full page: [<!doctype html>] followed by {!to_html root}. *)
+(** A whole page, with its doctype. *)
 val document : vnode -> string
 
-(** Wall-clock seconds since the Unix epoch, on the server AND in the browser — for code that runs on
-    both, like an optimistic method stub stamping the row it predicts (the server's stamp replaces it). *)
+(** [style] may give each element declarations of CSS. They come first in its own [style], so what the element says itself wins. *)
+val to_html_styled : style:(tag:string -> attrs:(string * string) list -> string option) -> vnode -> string
+
+(** {1 For both sides} *)
+
+(** The seconds since 1970. *)
 val now : unit -> float
 
-(** Format a timestamp as a date or "3 days ago", and parse one, in UTC and the same on both sides: [Fur.Time.date],
-    [clock], [short], [long], [iso], [rfc822], [ago ~now], [parse], [days n]. *)
 module Time = Time
-
-(** Query strings, built and parsed the same on both sides: [Fur.Url.with_query "/search" [ ("q", q) ]],
-    [Fur.Url.encode], [query], [parse]. *)
 module Url = Url
-
-(** How a value becomes JSON and comes back, for what has to get from the server into the browser. *)
 module Json = Json
 
-(** {1 Head} *)
+(** {1 The head of a page}
 
-(** Document [<head>] management: components set metadata (title, OG tags, links) at any
-    nesting depth; child-wins ordering means a page component's title overrides a layout's.
-    {!Head.to_ssr} collects the resolved set for the SSR shell. *)
+    Any component may say something for it, before its markup. The one that is deepest in the page wins, so a layout has a title for every
+    page and a page its own. The browser keeps the head up to date. *)
+
 module Head : sig
-  (** A single [<head>] tag: title, meta, link, inline script, or JSON-LD. *)
+  val title : string -> unit
+  val description : string -> unit
+
+  (** With [name] or with [property]: [Head.meta ~name:"robots" "noindex"], [Head.meta ~property:"og:title" "Foxes"]. *)
+  val meta : ?name:string -> ?property:string -> string -> unit
+
+  val link : rel:string -> ?attrs:(string * string) list -> string -> unit
+
+  (** What search engines read, as JSON: [Head.json_ld {|{"@context":"https://schema.org","@type":"Product","name":"Sandpaw"}|}]. *)
+  val json_ld : string -> unit
+
+  (** The language of the page, as [<html lang>] has it: ["en"]. *)
+  val lang : string -> unit
+
+  (** {2 Several, or by signals} *)
+
   type tag =
     | Title of string
     | Meta of (string * string) list
     | Link of (string * string) list
     | Script of (string * string) list * string
     | Json_ld of string
-    | Lang of string  (** the document's language — placed on [<html lang>] by {!Doc.lang}, not in [<head>] *)
+    | Lang of string
 
-  (** Tag constructors — convenience wrappers over the [tag] type. *)
   module Tag : sig
     val title : string -> tag
-
-    (** A [<meta>] tag. Give exactly one of [~name] (a name-meta — [description], [robots], [viewport],
-        [theme-color]) or [~property] (a property-meta — Open Graph's [og:title], [article:*], any RDFa
-        vocabulary); the positional string is the [content]. This is the ONE meta builder — there is no
-        [og]/[twitter]/… sugar, so no vocabulary is privileged and none is missing. E.g.
-        [Tag.meta ~name:"robots" "noindex"] or [Tag.meta ~property:"og:title" "Sandpaw Coffee"]. *)
     val meta : ?name:string -> ?property:string -> string -> tag
     val link : rel:string -> ?attrs:(string * string) list -> string -> tag
     val script : ?attrs:(string * string) list -> ?body:string -> unit -> tag
 
-    (** Structured data of Schema.org, as JSON. It is safe inside its [<script>] whatever the strings in it hold. *)
+    (** Nothing in it can end the [<script>] that it stands in. *)
     val json_ld : string -> tag
+
     val lang : string -> tag
   end
 
-  (** The reactive source registry for the CURRENT request (server) / document (browser) — [(priority,
-      tags)] pairs, one per {!use} call. It is per-request (fiber-local) on the concurrent server and the
-      single global on the browser, so concurrent SSR renders never share or leak head tags. *)
-  val sources : unit -> (int * tag list) list signal
-
-  (** [use f] registers a dynamic (reactive) tag list from [f ()]. Re-evaluated when any
-      signal read inside [f] changes. *)
+  (** Again when a signal changes that it reads: [Head.use (fun () -> [ Head.Tag.title (get name) ])]. *)
   val use : (unit -> tag list) -> unit
 
-  val title : string -> unit
-  val description : string -> unit
+  (** {2 For whoever renders a page} *)
 
-  (** Register a [<meta>] — [~name] xor [~property], content positional (see {!Tag.meta}). One builder
-      for every meta: [Head.meta ~name:"robots" "noindex"], [Head.meta ~property:"og:title" "…"]. *)
-  val meta : ?name:string -> ?property:string -> string -> unit
-  val link : rel:string -> ?attrs:(string * string) list -> string -> unit
+  (** What everybody has said so far, in the order in which they came. *)
+  val sources : unit -> (int * tag list) list signal
 
-  (** Structured data for search results (a [<script type="application/ld+json">]), as JSON of whatever library writes it:
-      [Head.json_ld {|{"@context":"https://schema.org","@type":"Product","name":"Sandpaw"}|}]. A ["</script>"] inside of a description
-      cannot break out. *)
-  val json_ld : string -> unit
-
-  (** The page's language — a BCP 47 code ([Head.lang "nl"]). The document puts it on [<html lang>]
-      through {!Doc.lang}, and the browser keeps [<html lang>] in step on client navigation. Like
-      [title], the last one declared wins, so a layout can set a default a page overrides. *)
-  val lang : string -> unit
-
-  (** The language this render declared with {!lang}, if any (the SSR drivers fill {!Doc.ctx} from it). *)
-  val resolved_lang : unit -> string option
-
-  val tag_key : tag -> string
-
-  (** Merge all sources by priority (child-wins), deduplicating by {!tag_key}. Pure. *)
+  (** What is left of it, one for each {!tag_key}. *)
   val resolve : (int * tag list) list -> tag list
 
-  (** Render the current resolved head as an HTML string for SSR injection. *)
+  val tag_key : tag -> string
+  val resolved_lang : unit -> string option
+
+  (** The tags of this render, for the [<head>]. *)
   val to_ssr : unit -> string
 end
 
-(** {1 Data} *)
+(** {1 Data}
 
-(** One value per render, for libraries built on Fur — a connection's store, a signed-in user's
-    client — anything that must never be shared between two people's pages. On the server each SSR render (one
-    request) has its own value; in the browser there is one document, so one value for its life. A key
-    is made once, at module level, with its type fixed:
+    What a component shows and does not have itself. The server fetches it while it renders, and it is in the page: the browser does not ask
+    for it again, until it is told to. *)
 
-    {@ocaml skip[
-      let client_key : client Fur.Per_render.key = Fur.Per_render.key ()
-      let client () = Fur.Per_render.get_or client_key make
-    ]} *)
-module Per_render : sig
-  (** A slot holding one ['a] per render. *)
-  type 'a key
-
-  (** A fresh slot — make each once, at module level. *)
-  val key : unit -> 'a key
-
-  (** This render's value, if one was set. *)
-  val get : 'a key -> 'a option
-
-  (** Set this render's value. *)
-  val set : 'a key -> 'a -> unit
-
-  (** [get_or k make] — this render's value, made (once per render) by [make ()] when absent. *)
-  val get_or : 'a key -> (unit -> 'a) -> 'a
-end
-
-(** Async data resources with fast-render seeds.
-
-    A resource is declared once (e.g. [let user = Data.string "user_id"]), loads on first
-    render, seeds the hydrated client from the SSR pass (so the first client render is
-    synchronous from the seed), and exposes {!Data.refetch} for mutations.
-
-    Use {!Data} for request/SSR data that should be fetched and seeded. For UI-only values owned
-    by a component, use {!signal}. *)
 module Data : sig
-  (** A loaded (or loading) resource of type ['a]. *)
   type 'a t
 
-  (** What the page comes with under this key: the server has put it there, and the browser finds it before it asks anybody. *)
-  val seed : string -> string option
-
-  (** [with_context f] runs [f] with a fresh, isolated per-request data context (the seed table + the
-      fetch source). The SSR driver wraps each concurrent render in it; on the browser / outside an
-      Eio run it is the single global context. *)
-  val with_context : (unit -> 'a) -> 'a
-
-  (** Write a key/value pair into the current request's seed (server-side). *)
-  val put_seed : string -> string -> unit
-
-  (** Clear all seed entries (e.g. between requests in a test). *)
-  val clear_seed : unit -> unit
-
-  (** [set_source f] installs the fetch strategy for the current request: [f key callback] resolves a
-      resource key to a JSON string and calls [callback] with it. Set by the
-      SSR driver, and by the client. *)
-  val set_source : (string -> (string -> unit) -> unit) -> unit
-
-  (** [resource ~key ?client_only ~fallback ~decode ()] — declare a typed resource.
-      [key] identifies it in the seed; [decode] parses the JSON string; [fallback] is the
-      value while loading. [~client_only] skips SSR (useful for purely client-local state). *)
-  val resource : key:string -> ?client_only:bool -> fallback:'a -> decode:(string -> 'a) -> unit -> 'a t
-
-  (** [string key ?fallback ?client_only ()] — a string resource (no decode needed). *)
+  (** [string "/api/weather" ~fallback:"…" ()] is the text at an address. With [client_only] the server does not fetch it. *)
   val string : string -> ?fallback:string -> ?client_only:bool -> unit -> string t
 
-  (** [model json key ?client_only ~fallback ()] — a typed value: like {!string}, and [json] reads it. What cannot be read leaves the
-      [fallback], so a page does not fail on what somebody else has written. The server writes it with the same [json], so there is one
-      description of it for both sides. *)
+  (** [model json "/api/fox" ~fallback ()] is a value whose JSON is there. If it cannot be read, the [fallback] stays. *)
   val model : 'a Json.t -> string -> ?client_only:bool -> fallback:'a -> unit -> 'a t
 
-  (** {2 The data of a component, its fetcher beside it}
+  (** What it is now, or the fallback. *)
+  val value : 'a t -> 'a
 
-      {!string} and {!model} name an address, and what is there stands elsewhere: a route, and the [?source] of
-      the page's handler. With {!local} and {!model_local} the component says itself how the server comes by its
-      data, and nothing else has to be written:
+  val loading : 'a t -> bool
+
+  (** Ask for it anew. *)
+  val refetch : 'a t -> unit
+
+  (** With a decoder of your own. *)
+  val resource : key:string -> ?client_only:bool -> fallback:'a -> decode:(string -> 'a) -> unit -> 'a t
+
+  (** {2 With the code that fetches it}
+
+      {!string} needs somebody at that address. Here the component says itself how the server comes by its data, and nothing else has to
+      be written:
 
       {@ocaml skip[
         let weather = Data.local ("weather-" ^ city) ~fallback:"…" (Data.Server_only.fn (fun () -> Weather.of_city city))
-        let view = <p onClick=(Data.refetch weather)>{Data.value weather}</p>
+        let view = <p onClick={Data.refetch weather}>{Data.value weather}</p>
       ]}
 
-      It is there on the first paint of a page. {!refetch} asks the page that is open for this one value, by the
-      page's own address, and the server renders that page for it: so who may not see the page does not get its data
-      either, and the fetcher knows the same visitor and the same props. A
-      name stands for one value of a page; make it of what the value depends on, as the city here. Declare it in a
-      component that the server renders on that page. A part that only a click shows cannot have one: use a
-      route and {!string}.
+      {!refetch} asks the page that is open, by its own address, for this one value, and the server renders that page for it. So whoever may
+      not see the page does not get its data either, and the code knows the same visitor and the same props.
 
-      The browser never gets the fetcher, nor what only the fetcher uses in this file: a key, a helper, a module. Where the
-      ppx cannot tell whose something is, the build stops. What the fetcher needs of another file belongs in
-      one that the browser does not get. *)
+      The name stands for one value of a page: make it of what the value depends on. The component has to be there when the server renders.
 
-  (** What stays on the server: it has no {!Json}, so it cannot get into a page. *)
+      The browser never gets that code, nor what only that code uses in this file: a key, a helper, a module. Where the ppx cannot tell, the
+      build stops. *)
+
   module Server_only : sig
     type 'a t
 
-    (** [fn f] — [f] is run on the server when a page is rendered, and when the browser asks for the value again.
-        What it gives goes to the browser, whether the page shows it or not: ask in [f] who may have it. *)
+    (** Whatever it gives goes to the browser, whether the page shows it or not. *)
     val fn : (unit -> 'a) -> 'a t
   end
 
-  (** [local name ~fallback fetcher] — a text that the server fetches, declared in the component that shows it. For local
-      state, which only this browser has, use {!signal} instead. *)
   val local : string -> fallback:string -> string Server_only.t -> string t
-
-  (** [model_local json name ~fallback fetcher] — a typed value, declared in a component. *)
   val model_local : 'a Json.t -> string -> fallback:'a -> 'a Server_only.t -> 'a t
 
-  (** What the ppx makes of {!local} and {!model_local} in the browser's copy. Not for you. *)
-  val local_client : string -> fallback:string -> string t
+  (**/**)
 
+  (* what the ppx makes of them for the browser *)
+  val local_client : string -> fallback:string -> string t
   val model_local_client : 'a Json.t -> string -> fallback:'a -> 'a t
 
-  (** {3 For whoever renders a page} *)
+  (**/**)
 
-  (** [asked target] — the address of a page may name one of its values: the address without that, and the value's key. *)
-  val asked : string -> string * string option
+  (** {2 For whoever renders a page}
 
-  (** [fetch key] — the value whose fetcher a component of this render ({!with_context}) has declared, if one has. The
-      fetcher runs once for a render; then the value is in the page's seeds. *)
-  val fetch : string -> [ `Json of string | `Text of string ] option
+      [Fur_ssr] does all of this. *)
 
-  (** [rendered render] — the HTML that [render] gives, with the data that the components in it ask for: they are fetched when it is
-      through, by their own fetcher or by [source], and it runs again until nothing new is asked for. With [~same:true] it renders the
-      same view each time, and not one made anew: the resources that it has are told then what was fetched. *)
+  (** One render. Nothing of it outlives this, and no other sees it, on whatever core or fiber that is. *)
+  val with_context : (unit -> 'a) -> 'a
+
+  (** [rendered render] is the HTML that [render] gives, with the data its components ask for: that is fetched when [render] is through, by
+      their own code or by [source], and it runs again until nobody asks for anything new. With [~same:true] it renders the same view each
+      time, and what that has asked for is told when it is there. *)
   val rendered : ?source:(string -> string option) -> ?same:bool -> (unit -> string) -> string
 
-  (** [answer key] — what the browser gets that has asked for one value of a page which has been rendered: its status and
-      its text. Nobody else may keep it: send it with [Cache-Control: no-store]. *)
+  (** The address of a page may ask for one of its values: the address without that, and the key of the value. *)
+  val asked : string -> string * string option
+
+  (** What the browser gets that has asked for it, once the page is rendered. Send it with [Cache-Control: no-store]. *)
   val answer : string -> [> `Json of int * string | `Text of int * string ]
 
-  (** The current resolved value of a resource (the fallback while loading). *)
-  val value : 'a t -> 'a
+  (** The value that a component of this render fetches itself. *)
+  val fetch : string -> [ `Json of string | `Text of string ] option
 
-  (** [true] while the resource's first fetch is in flight. *)
-  val loading : 'a t -> bool
+  (** What the page takes along: by its key, JSON or a text. *)
+  val seed : string -> string option
 
-  (** Trigger a fresh fetch of the resource's data (clears the cached value until resolved). *)
-  val refetch : 'a t -> unit
+  val put_seed : string -> string -> unit
+  val clear_seed : unit -> unit
 
-  (** Render all seed values as the JavaScript of an inline [<script>] tag for fast-render hydration. *)
+  (** All of it, as JavaScript for a [<script>]. *)
   val to_script : unit -> string
+
+  (** Who fetches what is not there: [f key tell]. *)
+  val set_source : (string -> (string -> unit) -> unit) -> unit
 end
 
-(** {1 CSRF} *)
+(** One value for each render, which on a server is one for each request, and in a browser one for the page that is open. For whatever two
+    visitors must never share.
 
-(** The CSRF hidden field for a POST form, in any page — a static page, a form handler, or a live SPA:
-    [<form method="post" action="/logout">{Fur.csrf_field ()}<button>"Sign out"</button></form>].
-    The server renders the request's token (empty when it has none, see {!Csrf.set_provider}); a hydrated
-    page re-renders it in the browser from the token it was served with, so a single-page app posts
-    plain forms (sign out, a settings page) like any server page. Only a page that renders the field
-    mints a token. *)
+    {[
+      let visitor : string Per_render.key = Per_render.key ()
+      let greeting () = "Hello " ^ Per_render.get_or visitor (fun () -> "stranger")
+    ]} *)
+module Per_render : sig
+  type 'a key
+
+  (** Make it once, not in a function. *)
+  val key : unit -> 'a key
+
+  val get : 'a key -> 'a option
+  val set : 'a key -> 'a -> unit
+  val get_or : 'a key -> (unit -> 'a) -> 'a
+end
+
+(** {1 Pages}
+
+    {[
+      let shop =
+        Router.make ~base:"/shop" ()
+        |> Router.page "/" (fun () -> Home.make ())
+        |> Router.page "/foxes/:name" (fun () -> Fox.make ~name:(param_or "name" "") ())
+    ]}
+
+    [fur routes] makes this from the files of a folder. In a browser a link to one of these is followed without loading a page. *)
+
+(** The page, where the layout wants it. *)
+val outlet : unit -> vnode
+
+(** What [:name] stands for in this address: ["grün"] for [/tags/gr%C3%BCn]. In the rest of a page that takes any, ["*"], a slash parts two
+    names, and one that belongs to a name stays [%2F]. *)
+val param : string -> string option
+
+val param_or : string -> string -> string
+
+(** The path of this page, as ["/foxes/7"], for the link of a menu that is the current one. *)
+val pathname : unit -> string
+
+(** [query "page"] of [/foxes?page=2] is [Some "2"]. *)
+val query : string -> string option
+
+val query_params : unit -> (string * string) list
+
+(** A link within the app: [<a href={p "/tags/%s?page=%d" tag 2}>]. It knows where the app is mounted, and whatever is put in is escaped.
+    For a page that the app does not have it raises [Failure]. *)
+val p : ('a, unit, string) format -> 'a
+
+(** A link to the page with this name, and its [:segments]. {!Url.with_query} adds a query. *)
+val href : string -> (string * string) list -> string
+
+(** A link to somewhere else, as it is. *)
+val ext : ('a, unit, string) format -> 'a
+
+(** Go there, as if a link had been clicked. *)
+val navigate : string -> unit
+
+(** Say that there is nothing here, from the markup that shows so: the server answers with a 404. *)
+val not_found : unit -> unit
+
+(** {2 Instead of a page}
+
+    What a component raises that cannot show what was asked for. *)
+
+(** It is not there, or not for this visitor, which nobody can tell apart: the app's page for that, and a 404. *)
+exception Missing
+
+(** They may not, and this says why: a 403. *)
+exception Forbidden of string
+
+(** What was sent cannot be taken, and why, in the [field] if it has one: a 422. *)
+exception Invalid of { field : string option; reason : string }
+
+module Router : sig
+  type t
+  type page = unit -> unit -> vnode
+
+  (** With the path that the app is mounted at, and the page for whatever has none. *)
+  val make : ?base:string -> ?not_found:page -> unit -> t
+
+  (** The first that fits is taken. [:name] is one segment, and [*rest] at the end all that are left. *)
+  val page : ?name:string -> string -> page -> t -> t
+
+  (** {2 Links} *)
+
+  val path : t -> ('a, unit, string) format -> 'a
+  val href : t -> string -> (string * string) list -> string
+
+  (** Without the base. *)
+  val build : t -> string -> (string * string) list -> string
+
+  (** [at base pattern params], for the links that [fur routes] makes. *)
+  val at : string -> string -> (string * string) list -> string
+
+  val ext : ('a, unit, string) format -> 'a
+
+  (** Whether a link goes to a page of this app. *)
+  val handles : t -> string -> bool
+
+  val base : t -> string
+  val relativize : string -> string -> string
+  val absolutize : string -> string -> string
+
+  (** {2 The one of this render} *)
+
+  val current : unit -> t
+  val param : string -> string option
+  val param_or : string -> string -> string
+  val current_path : t -> string
+  val query_params : t -> (string * string) list
+  val outlet : t -> vnode
+  val navigate : string -> unit
+
+  (** The address has changed, and somebody else has done it. *)
+  val sync_path : string -> unit
+
+  val mark_not_found : unit -> unit
+
+  (** {2 For whoever renders a page} *)
+
+  (** The same pages, with an address of its own. *)
+  val clone_for_render : t -> t
+
+  val activate : t -> unit
+
+  (** The path, with its query. *)
+  val set_path : t -> string -> unit
+
+  (** For a page that another router has found. *)
+  val set_params : t -> (string * string) list -> unit
+
+  (** Its [not_found] page from now on, whatever the address is. *)
+  val render_missing : t -> unit
+
+  (** Whether that is what it has rendered. *)
+  val rendered_not_found : t -> bool
+
+  val parse_query : string -> (string * string) list
+end
+
+(** The patterns of {!Router}, by themselves. *)
+module Matcher : sig
+  (** The names as they are meant, without the escapes of an address. *)
+  type params = (string * string) list
+
+  val segments : string -> string list
+  val match_one : pattern:string -> string -> params option
+  val find : (string * 'a) list -> string -> ('a * params) option
+  val param : params -> string -> string option
+end
+
+(** {1 Forms and messages}
+
+    What a server says to the next page. It has to tell Fur how, with a [set_provider]. *)
+
+(** The hidden field by which a form shows that it comes from a page of the app: [<form method="post">{csrf_field ()}…</form>]. *)
 val csrf_field : unit -> vnode
 
-(** The flash — the one-line message a redirect carried to the page it lands on:
-    the server keeps "Saved" with the redirect, and that page's view has
-    [{match Fur.flash () with Some m -> <p class="flash">{text m}</p> | None -> <></>}]. Rails' rule:
-    it is for exactly the next page, whichever renders it — a live page or a form page — and gone after
-    (the server gives it out once, as it renders; the browser shows it until the first
-    navigation away). [None] without one. *)
+(** What the page before had to say: ["Saved"]. It is there once. *)
 val flash : unit -> string option
 
-(** The alert — the flash's other slot, for what went wrong ("Not possible while it is pending"):
-    the same lifetime as {!flash}; style it as
-    an error. Never carry a message in the URL ([?error=…]): anyone could link your page saying
-    anything. *)
+(** The same, for what went wrong. *)
 val alert : unit -> string option
 
-(** The {!flash} / {!alert} plumbing. *)
 module Flash : sig
-  (** For whoever serves the pages: how to take a slot (["flash"] or ["alert"]) of the current request's
-      flash out of what it keeps for this visitor. *)
+  (** How to take ["flash"] or ["alert"] from what is kept for this visitor. *)
   val set_provider : (string -> string option) -> unit
 
   (**/**)
@@ -687,18 +547,15 @@ module Flash : sig
   val alert_seed_key : string
 end
 
-(** The token by which a form shows that it comes from a page of the app. *)
 module Csrf : sig
-  (** The body field the token posts as ([_csrf_token], as Paw and Phoenix have it). *)
+  (** ["_csrf_token"] *)
   val field_name : string
 
-  (** The current token: the request's on the server, the served page's in the browser. *)
   val token : unit -> string option
 
-  (** For whoever serves the pages: the token of the current request, [None] without one. *)
+  (** The token of the request that is being answered. *)
   val set_provider : (unit -> string option) -> unit
 
-  (** {!csrf_field}. *)
   val field : unit -> vnode
 
   (**/**)
@@ -706,353 +563,121 @@ module Csrf : sig
   val seed_key : string
 end
 
-(** {1 Routing} *)
+(** {1 The document}
 
-(** Pure route-pattern matching utilities, for custom routing logic or testing: the patterns of {!Router}. They may contain [:name] segments and a trailing [*name] splat; [*] alone is called ["*"]. *)
-module Matcher : sig
-  (** Captured path parameters: [(name, value)] pairs, each value as it is meant and not as an address writes it. *)
-  type params = (string * string) list
+    The one function of an app that writes [<html>]:
 
-  (** Split a URL path into non-empty segments, as they are written in it. Pure. *)
-  val segments : string -> string list
+    {@ocaml mlx[
+      let document (ctx : Doc.ctx) =
+        <html lang={Doc.lang ctx}>
+          {Doc.head ctx}
+          <body>
+            <div id="app">{Doc.outlet ctx}</div>
+            {Doc.scripts ctx}
+          </body>
+        </html>
+    ]} *)
 
-  (** [match_one ~pattern path] — try one pattern against a path; [Some params] on match. *)
-  val match_one : pattern:string -> string -> params option
+module Doc : sig
+  (** [script] is the address of the JavaScript that the page boots, or [""]. *)
+  type ctx = { head : string; lang : string; data : string; body : string; styles : string; script : string }
 
-  (** [find routes path] — find the first matching [(pattern, payload)] and return
-      [(payload, captured_params)]. *)
-  val find : (string * 'a) list -> string -> ('a * params) option
+  (** The [<head>], with what the components have said. *)
+  val head : ctx -> vnode
 
-  (** Look up a named capture in a params list. *)
-  val param : params -> string -> string option
+  (** What they have said the language is, or else [default], ["en"]. *)
+  val lang : ?default:string -> ctx -> string
+
+  (** What the app has rendered. The browser takes over the element with the id [app], so nothing else may be in that. *)
+  val outlet : ctx -> vnode
+
+  (** The JavaScript of the page, and its data. An app without any has nothing here, but for a page with an island. *)
+  val scripts : ctx -> vnode
+
+  (** The styles of the components. {!val:head} has them already. *)
+  val styles : ctx -> vnode
+
+  (** What components that have just been rendered have said, with their HTML. Call it in the same {!Data.with_context}. [head] comes
+      behind theirs, and [styles] is CSS. *)
+  val around : ?head:string -> ?styles:string -> ?script:string -> string -> ctx
 end
 
-(** {1 Refusals}
+(** An app at a path of a site. A server and a browser take the one that the address belongs to. *)
+module Mount : sig
+  type t = {
+    base : string;
+    root : unit -> unit -> vnode;  (** the layout, with its {!outlet} *)
+    router : Router.t;
+    document : Doc.ctx -> vnode;
+    app : string;  (** its name, for the address of its JavaScript *)
+    static : bool;  (** it has none, only islands *)
+  }
 
-    What a page says instead of rendering. The one who serves it answers them, so there is one way for all pages to refuse: *)
+  (** [/_apps/<app>/main.js], or [""]. *)
+  val script : t -> string
 
-(** The record isn't there — or isn't there {e for the caller}: what you may not see reads exactly as
-    what doesn't exist. [Fur_ssr] answers with the app's not-found page and a 404. *)
-exception Missing
-
-(** The caller may not do this; the reason is said to them. It is a 403. *)
-exception Forbidden of string
-
-(** The input can't be taken as given — a blank name, a taken email, a date that isn't one — and the
-    reason is said to them, on [field] when it names one. It is a 422,
-    or the form again with the reason beside [field]. *)
-exception Invalid of { field : string option; reason : string }
-
-(** SPA client-side router: declares pages as pattern → render-thunk pairs, tracks the
-    current path as a reactive signal, and renders the matching page at {!Router.outlet}.
-    On the server the path is the request URL; in the browser it syncs with [window.location]
-    via the History API.
-
-    In generated Fur apps, route files such as [products/id_.mlx] become dynamic route patterns,
-    typed path/link helpers, and mounted pages. Use the generated routes/paths for app navigation
-    and {!param} / {!param_or} for captured segments. *)
-module Router : sig
-  (** A router instance. *)
-  type t
-
-  (** A page render function: [unit -> (unit -> vnode)] — called once on mount, returns the
-      reactive render thunk. *)
-  type page = unit -> (unit -> vnode)
-
-  (** [make ?base ?not_found ()] — create a router. [base] is the URL prefix stripped from
-      paths (useful for apps mounted at a sub-path). *)
-  val make : ?base:string -> ?not_found:page -> unit -> t
-
-  (** [page ?name pattern render t] — register a page for a URL pattern. Patterns may contain
-      dynamic segments; generated route modules produce these registrations from the file tree. *)
-  val page : ?name:string -> string -> page -> t -> t
-
-  (** The router's base path prefix. *)
-  val base : t -> string
-
-  (** [relativize base path] — strip [base] from [path]. Pure. *)
-  val relativize : string -> string -> string
-
-  (** [absolutize base path] — prepend [base] to [path]. Pure. *)
-  val absolutize : string -> string -> string
-
-  (** The currently matched path as a reactive value (signals re-render on navigation). *)
-  val current_path : t -> string
-
-  (** Framework seam: install the params of a render the route table did not dispatch (the server's form
-      handlers install their request's). An app never calls it. *)
-  val set_params : t -> (string * string) list -> unit
-
-  (** [set_path t target] — update the router's current path (and query) without a browser history push.
-      [target] may carry a [?query] (and a [#fragment], ignored): routes match the path alone. *)
-  val set_path : t -> string -> unit
-
-  (** The current URL's query as decoded pairs (reactive). *)
-  val query_params : t -> (string * string) list
-
-  (** Decode a query string (["a=1&b=two+words&flag"]) into pairs: [%XX] escapes and ['+'] as space, a
-      bare key binds to [""]. Pure. *)
-  val parse_query : string -> (string * string) list
-
-  (** [rendered_not_found t] — did the last {!outlet} render fall through to the not_found route (no
-      registered pattern matched the current path)? The SSR driver reads this after rendering to return a
-      404 status for an unmatched page instead of a soft-404 (200). Per-request on the server. *)
-  val rendered_not_found : t -> bool
-
-  (** [render_missing t] — the matched page raised {!Missing}: from now on this (per-render) router's
-      outlet renders the not_found page in its place. The SSR driver calls it and renders again. *)
-  val render_missing : t -> unit
-
-  (** [handles t href] — is [href] (an absolute path; query and hash ignored) one of this app's routes?
-      The client router navigates in place only to these: a link to anything else on the host — a
-      server-rendered form, a handler page, another app — is a full page load, so an SPA can share its
-      host with server pages and link to them with a plain [<a href>]. *)
-  val handles : t -> string -> bool
-
-  (** [mark_not_found ()] — a MATCHED page declares itself a miss (e.g. [/post/:slug] where the slug has
-      no article), so the SSR driver returns a real 404 rather than a soft-200. Sets the active router's
-      flag; call it on every render pass where the record is absent (alongside rendering the not-found
-      view). *)
-  val mark_not_found : unit -> unit
-
-  (** [build t name params] — reverse routing: the relative path of the route named [name], its
-      [:segment]s filled from [params], each as a name of its own whatever is in it. *)
-  val build : t -> string -> (string * string) list -> string
-
-  (** [href t name params] — {!build}, prefixed with the app's mount base: a link to a named route.
-      For a query string use {!Fur.Url.with_query}. *)
-  val href : t -> string -> (string * string) list -> string
-
-  (** [at base pattern params] — the path of a pattern below [base], its holes filled from [params]: what the generated
-      typed path helpers are made of. *)
-  val at : string -> string -> (string * string) list -> string
-
-  (** [path t fmt ...] — build an in-app path using a format string, see {!p}. *)
-  val path : t -> ('a, unit, string) format -> 'a
-
-  (** [ext fmt ...] — build a raw URL (external or absolute) without the router's base. *)
-  val ext : ('a, unit, string) format -> 'a
-
-  (** Programmatic navigation: push to the browser history and re-render — or, for a path this app has
-      no page for (a server form page, another app, a real 404), a full page load, the same rule a
-      clicked link follows. *)
-  val navigate : string -> unit
-
-  (** [sync_path path] — record a path change that already happened (e.g. after
-      [history.replaceState]) without triggering a navigate side-effect. *)
-  val sync_path : string -> unit
-
-  (** Render the currently active page at this router's outlet slot. *)
-  val outlet : t -> vnode
-
-  (** Activate this router as the application-level current router (per-request: stored in the render
-      context, so concurrent server renders don't share it). *)
-  val activate : t -> unit
-
-  (** The currently active router (set via {!activate}). *)
-  val current : unit -> t
-
-  (** A per-request copy of [t] for a SERVER render — same routes, but its own path signal + params, so
-      concurrent requests to one app never share the current path. The SSR driver activates the clone. *)
-  val clone_for_render : t -> t
-
-  (** Look up a named segment from the currently matched route, see {!val:param}. *)
-  val param : string -> string option
-
-  (** [param_or name default] — param with a fallback string. *)
-  val param_or : string -> string -> string
+  val of_path : t list -> string -> t option
 end
-
-(** {1 Ambient router helpers} *)
-
-(** [p fmt ...] — build an in-app typed path using the active router's base: [<a href=(p "/tags/%s?page=%d" tag 2)>]. What is
-    put in is escaped, so a tag called ["AC/DC"] has its page at [/tags/AC%2FDC], and {!param} gives ["AC/DC"] there; in
-    the rest of a catch-all page a slash parts two names. A path that no page of the app takes is a [Failure], so a typo is
-    seen at once. *)
-val p : ('a, unit, string) format -> 'a
-
-(** [ext fmt ...] — build a raw URL (including external ones) without the active router's base. *)
-val ext : ('a, unit, string) format -> 'a
-
-(** [href name params] — a link to the route named [name], its [:segment]s filled from [params]
-    (reverse routing, active router). For a query string use {!Url.with_query}. *)
-val href : string -> (string * string) list -> string
-
-(** Look up a named segment from the currently matched route, using the active router. It is the name as it is meant, on the
-    server and in the browser: ["gr\195\188n"] of [/tags/gr%C3%BCn]. In the rest of a catch-all page, ["*"], a slash parts two
-    names, and one that belongs to a name stays [%2F]. *)
-val param : string -> string option
-
-(** [param_or name default] — param with a fallback, using the active router. *)
-val param_or : string -> string -> string
-
-(** [query "page"] — a search param of the current URL ([?page=2] → [Some "2"]), decoded. Isomorphic:
-    the request's query during SSR, [location.search] in the browser — so the first client render
-    matches the server's — and reactive: a navigation that changes it re-renders what read it. React
-    Router's [useSearchParams().get]. Read a URL query parameter
-    in any view — a page, a component, or a form handler's view alike. *)
-val query : string -> string option
-
-(** Every search param of the current URL, decoded, in order (reactive, isomorphic — see {!query}). *)
-val query_params : unit -> (string * string) list
-
-(** Read the current URL path in any view — a page, a component, a layout: ["/dens/7"], absolute (the
-    app's base included), without its query, and in its one form (["/dens/7/"] is
-    ["/dens/7"], too). Isomorphic and reactive like {!query}: the request's path during SSR,
-    [location.pathname] in the browser, and a navigation re-renders what read it. React Router's
-    [useLocation().pathname] — what a nav bar reads to highlight the active link (the section you're in). *)
-val pathname : unit -> string
-
-(** Go to a path from code, like a clicked link: [navigate ("/p/" ^ id)]. A page of this app renders in
-    place; any other path on the host (a server form page, another app) is a full page load. *)
-val navigate : string -> unit
-
-(** [sync_path path] — record a path change without a navigate side-effect. *)
-val sync_path : string -> unit
-
-(** Render the currently active page at the active router's outlet. *)
-val outlet : unit -> vnode
-
-(** [not_found ()] — return a 404: a matched page declares itself a miss (a DB-backed detail page whose record is
-    absent). Call it in the same branch that renders the
-    not-found view. Ambient shortcut for {!Router.mark_not_found}. *)
-val not_found : unit -> unit
-
-(** {1 Document shell} *)
 
 (** {1 Islands}
 
-    Partial hydration for server-rendered pages: hydrate a component in the browser while the rest of
-    the page stays static HTML. A {b static} app's document loads no app bundle, so
-    its pages are plain HTML; only the {e islands} on a page hydrate, each on its own from its own
-    props. A page with no island ships no JavaScript at all.
+    A page that is HTML and nothing else, but for a part of it that lives. The browser gets the JavaScript of that part, and a page
+    without any gets none.
 
-    {[
-      (* web/components/oracle.mlx — any component becomes an island by declaring it *)
+    {@ocaml skip[
+      (* oracle.mlx: a component whose props are a record *)
       type t = { deck : string list }
-      let json : t Json.t = { write = …; read = … }
-      let make (p : t) () = let picked = signal "" in <form>…</form>
+      let make props () = …
       let island = Island.v __FILE__ json make
 
-      (* web/components/blend_builder.mlx — no props *)
-      let make () = …
-      let island = Island.plain __FILE__ make
+      (* in a page *)
+      <Oracle.island deck={cards} />
+    ]} *)
 
-      (* any page: the attributes ARE the props record (a missing/unknown field is a compile error) *)
-      <Oracle.island deck=(deck) />
-      <Blend_builder.island />                 (* a plain island *)
-      <Echo.island props=(v) />                (* a whole, non-record props value *)
-
-      (* the same, spelled out — what the ppx lowers the element to *)
-      {Island.render Oracle.island { deck }}
-
-      (* every document's script slot: for a static app's page, the islands bundle only when it used one *)
-      <body>{Doc.outlet ctx}{Doc.scripts ctx}</body>
-    ]}
-
-    The server wraps the view in a [<fur-island>] marker (name + props as JSON, [display:contents]); one bundle has every island of
-    [web/components], and is at {!Island.script}. In an app that hydrates whole the marker is just an
-    element the hydration walks through — an island works in both. *)
 module Island : sig
-  (** An island over props ['p]: its name (from its file), their JSON, the view. *)
   type 'p t
 
-  (** An island with its props type hidden — what the islands bundle registers. *)
-  type packed = Packed : 'p t -> packed
-
-  (** [v __FILE__ json make] — declare the component (its [make (p : props) ()]) an island; the
-      name is the file's basename, so it is unique per component and matches on both sides. *)
+  (** [v __FILE__ json make]: its name is that of the file, and [json] brings the props into the browser. *)
   val v : string -> 'p Json.t -> ('p -> unit -> unit -> vnode) -> 'p t
 
-  (** [plain __FILE__ make] — an island with no props (its [make ()]). *)
+  (** One without props. *)
   val plain : string -> (unit -> unit -> vnode) -> unit t
 
-  val name : 'p t -> string
-  val pack : 'p t -> packed
-
-  (** [render island props] — the SSR'd view inside its hydration marker. *)
+  (** What [<Oracle.island …/>] is. *)
   val render : 'p t -> 'p -> vnode
 
-  (** Did the current render use an island? (per request on the server) *)
-  val used : unit -> bool
+  val name : 'p t -> string
 
-  (** Where the bundle of the islands is served: ["/_apps/fur_islands/main.js"]. *)
+  type packed = Packed : 'p t -> packed
+
+  (** For [Fur_islands.start], which the browser calls with all that there are. *)
+  val pack : 'p t -> packed
+
+  (** Where Fur expects that JavaScript: ["/_apps/fur_islands/main.js"]. *)
   val script : string
 
+  (** Whether this render has one. *)
+  val used : unit -> bool
+
   (**/**)
+
   val view : 'p t -> 'p -> vnode
   val decode : 'p t -> string -> ('p, string) result
 end
 
-(** The parts of the HTML document around a page, for the app's document shell. *)
-module Doc : sig
-  (** What a document has to hold. [script] is the address of the JavaScript that the page boots, [""] if there is none. *)
-  type ctx = { head : string; lang : string; data : string; body : string; styles : string; script : string }
+(** {1 Another page than that of a browser} *)
 
-  (** [around body] — the context of a page whose components have just been rendered to [body]: what they have said about the head, the
-      language and the data. Call it in the same {!Data.with_context}. [head] comes behind theirs, [styles] is CSS, and [script] what the
-      page boots; without one it boots the islands that it has. *)
-  val around : ?head:string -> ?styles:string -> ?script:string -> string -> ctx
-
-  (** Emit the [<head>] vnode from the context's pre-rendered head string. *)
-  val head : ctx -> vnode
-
-  (** The page's language ({!Head.lang}), else [default] (["en"]) — for the shell's
-      [<html lang={Doc.lang ctx}>], so a multilingual site declares the language where it knows it: in
-      the page. *)
-  val lang : ?default:string -> ctx -> string
-
-  (** Emit the stylesheet [<link>] tags from the context. *)
-  val styles : ctx -> vnode
-
-  (** What the app has rendered. The browser takes over the element that this stands in, by its id:
-      [<div id="app">{Doc.outlet ctx}</div>], with nothing else in it. *)
-  val outlet : ctx -> vnode
-
-  (** The page's JavaScript — the one slot every document writes, last in [<body>]. A SPA page: the
-      hydration seed + its bundle. A static page or a form handler's: nothing, unless it rendered an
-      island (then the seed + the islands bundle). So [let static = true] is the one switch; the
-      document never changes. *)
-  val scripts : ctx -> vnode
-end
-
-(** {1 Mounted apps} *)
-
-(** An app at a base of the site: the generator writes a list of these, and a server and a browser pick by the path. *)
-module Mount : sig
-  type t = {
-    base : string;
-    root : unit -> unit -> vnode;  (** the layout of the app *)
-    router : Router.t;
-    document : Doc.ctx -> vnode;
-    app : string;  (** its [web/apps/<app>] name *)
-    static : bool;  (** [let static = true] in its [main.mlx]: no bundle, only islands *)
-  }
-
-  (** The JavaScript that a page of this app boots: [/_apps/<app>/main.js], or [""] of a static app. *)
-  val script : t -> string
-
-  (** The app that a path belongs to: of those whose base it is at or below, the one with the longest. *)
-  val of_path : t list -> string -> t option
-end
-
-(** {1 Reconciler} *)
-
-(** Abstract DOM backend for the reconciler. The browser implementation wraps the real DOM
-    API; the SSR implementation is inert (rendering uses {!to_html}). Implement this to target
-    a custom or test DOM. *)
+(** The elements of a page, by which {!Reconcile} makes and changes them. *)
 module type BACKEND = sig
-  (** The DOM node type. *)
   type node
 
   val create_text : string -> node
   val create_element : string -> node
 
-  (** An element in the SVG namespace — used for [<svg>] and everything inside it, so an inline chart a
-      re-render adds draws instead of becoming an unknown HTML element. *)
+  (** [svg], and all that is in it. *)
   val create_svg_element : string -> node
 
-  (** Are [node]'s children SVG? (an SVG-namespace element other than [<foreignObject>]) *)
+  (** Whether its children are drawn: it is of SVG, and no [foreignObject]. *)
   val svg_parent : node -> bool
 
   val get_text : node -> string
@@ -1060,41 +685,51 @@ module type BACKEND = sig
   val get_attr : node -> string -> string option
   val set_attr : node -> string -> string -> unit
   val remove_attr : node -> string -> unit
+
+  (** ["value"] and ["checked"], which a visitor changes, too. Checked is anything but [""]. *)
   val set_prop : node -> string -> string -> unit
+
   val get_prop : node -> string -> string
+
+  (** The first is the parent, here and below. *)
   val append : node -> node -> unit
 
-  (** [insert_before parent child ref] inserts [child] before [ref] (or appends when [ref] is
-      [None]) — the DOM [insertBefore]. Used by keyed reconciliation to move only out-of-position
-      nodes instead of re-appending every child. *)
+  (** Before this one, or at the end. *)
   val insert_before : node -> node -> node option -> unit
 
   val remove : node -> node -> unit
+
+  (** [replace parent by this] *)
   val replace : node -> node -> node -> unit
+
   val parent : node -> node option
+
+  (** Call what is in the ref when it is called. *)
   val listen : node -> string -> (unit -> unit) ref -> unit
+
   val child : node -> int -> node option
   val first_child : node -> node option
 
-  (** The tag name of an element node, LOWERCASED ([Some "div"]); [None] for a non-element such as
-      a text or comment node. Used by hydration to detect SSR/CSR drift before adopting a node. *)
+  (** In small letters. [None] for a text. *)
   val node_tag : node -> string option
 
-  (** [true] when the node is a text node. Used by hydration to validate a {!text} vnode's adoptee. *)
   val is_text : node -> bool
 end
 
-(** The virtual DOM reconciler parameterized over a {!BACKEND}. Diffs the previous vnode
-    tree against the new one and applies the minimal set of DOM mutations. *)
 module Reconcile : functor (B : BACKEND) -> sig
-  (** [mount_root node render] — attach a reactive render loop at [node]. [render] is called
-      once; its result is re-evaluated on signal changes and diffed against the previous tree. *)
+  (** Takes over what is in an element, or fills it if it is empty, and keeps it up to date. *)
   val mount_root : B.node -> (unit -> vnode) -> unit
 
-  (** Like {!mount_root}, but returns a disposer. Calling it stops the root render effect (so a
-      later signal write never re-renders this tree) and unmounts the whole tree — running every
-      mounted component's {!on_cleanup} callbacks and disposing its nested {!watch}/effect
-      subscriptions. Idempotent. Use when an embedder owns a sub-tree's lifetime and must tear it
-      down deterministically; {!mount_root} is this with the handle dropped. *)
-  val mount_root_disposable : B.node -> (unit -> vnode) -> (unit -> unit)
+  (** The same, and gives what ends it, with everything in it. *)
+  val mount_root_disposable : B.node -> (unit -> vnode) -> unit -> unit
 end
+
+(** {1 For whoever starts a page} *)
+
+(** [Fur_csr] sets it in a browser. A test may, too. *)
+val is_browser : bool ref
+
+(** Runs what {!on_mount} has collected. *)
+val flush_mounts : unit -> unit
+
+val sync_path : string -> unit

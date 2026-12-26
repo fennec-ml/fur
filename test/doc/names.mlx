@@ -1,0 +1,6 @@
+(* What the examples speak of without saying where it is from. *)
+
+module Home = struct let view = <p>Home</p> end
+module Fox = struct let make ~name () = <p>{name}</p> end
+module Hunting = struct let finds words fox = String.starts_with ~prefix:words fox end
+module Counter = struct let make ~start () = <p>{start}</p> end

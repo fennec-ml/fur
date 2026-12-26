@@ -1,0 +1,34 @@
+{0 fur}
+
+Components for OCaml: the server renders them, and the browser takes over what is there. The {{:https://github.com/fennec-ml/fur} README} shows
+what it looks like. {!Fur} has nearly all of it.
+
+{1 Where to begin}
+
+- {!Fur}: signals, the life of a component, the head of a page, its data, links and islands.
+- {{!page-markup} Markup}: what an [.mlx] file may say.
+- {{!page-app} An app}: pages from files, styles, the document, and the server and browser around them.
+
+{1 What there is to link}
+
+{table
+  {tr {th library} {th for}}
+  {tr {td [fur]} {td Components: {!Fur}, on both sides.}}
+  {tr {td [fur.ppx]} {td The preprocessor of [.mlx] files with components.}}
+  {tr {td [fur.server]} {td {!Fur_ssr}, the pages of an app for a server, and {!Fur_email}, components as mails.}}
+  {tr {td [fur.client]} {td {!Fur_csr}, an app in a browser, and {!Fur_islands}, islands.}}
+}
+
+The program [fur] is for the rules of a build: it reads [.mlx], and makes routes and styles.
+
+{1 A test}
+
+A component is a function, and its HTML a string:
+
+{@ocaml mlx[
+  let badge ~name () = <b class="badge">{name}</b>
+  let () = assert (to_html (badge ~name:"Ada" ()) = {|<b class="badge">Ada</b>|})
+]}
+
+Of a component with a [make], {!Fur.to_html_of} gives the first render. What a click does is for a browser: the
+{{:https://github.com/fennec-ml/fur/tree/main/examples/site} example} is tested in one, with {{:https://github.com/fennec-ml/hunt} hunt}.

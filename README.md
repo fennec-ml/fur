@@ -1,82 +1,193 @@
-# fur
+<img src="https://raw.githubusercontent.com/fennec-ml/fur/main/.github/scene.png" alt="fur. Still on the server, alive in the browser. A fennec with its tail raised high stands among the flowers of a desert after rain.">
 
-**The isomorphic component layer** — signals, JSX (`.mlx`), SSR + hydration, and the reactive
-head/data/router trio, in pure OCaml. One component source renders to HTML on the server (Eio) and
-hydrates in the browser (js_of_ocaml); the reconciler is written against an abstract backend, so the
-engine is unit-tested with no DOM at all.
+**What you see of a fox is its fur.** fur is what people see of your app: components in OCaml, with the markup you know from React. The server renders them in microseconds, and the
+browser brings the very same ones to life.
 
-## A component
+- **One language, one source.** Pages, their data and what a click does are OCaml, on both sides. A field that you rename on the server is a type error in the button.
+- **Fast to see.** The server sends finished HTML, a feed of 200 posts in 70 µs on one core. The browser keeps every element of it and only starts to listen.
+- **Small to load.** A first page takes 25 KB of JavaScript, compressed. A page that is only to be read takes none, and an island on it brings life to just that part.
+- **Checked markup.** `<a herf="/">` does not compile, and neither does a link to a page that does not exist.
+- **Nothing to set up.** No npm, no bundler, no configuration: dune builds all of it.
 
-```text
-let make ?(label = "count") () =
-  let count = signal 0 in
-  <span className="counter">
-    <button onClick={count -= 1}>−</button>
-    <span>{label}: {!count}</span>
-    <button onClick={count += 1}>+</button>
-  </span>
+## Start
+
+Fur needs OCaml 5.2 or later.
+
+```
+opam install fur
 ```
 
-That is a complete `.mlx` component: `let`-bindings are setup (run once), the trailing JSX is the
-render thunk (re-runs reactively), and the ppx wires the component shape. Signals: `signal v` create ·
-`get s` / `!s` read (subscribes) · `set s v` · `update s f` · `s += n` / `s -= n`. Writes are
-synchronous (a `get` after `set` sees the new value); re-renders flush in a microtask batch (`batch`,
-`flush_sync`, `memo`, `watch`, `on_mount` complete the set). `onClick={expr}` evaluates as a thunk.
+Tell dune once what an `.mlx` file is, in `dune-project`:
 
-## The `.mlx` dialect (JSX with OCaml inside)
+```dune-project
+(lang dune 3.17)
 
-Bare text, `{expr}` interpolation, and standard JSX rules. `fur mlx` reads it in a build and `ocamlmerlin-fur` in an editor. The
-three desugars beyond stock mlx:
+(dialect
+ (name mlx)
+ (implementation
+  (extension mlx)
+  (merlin_reader fur)
+  (preprocess
+   (run fur mlx %{input-file}))))
+```
 
-1. **auto-`node`/`frag`** — a `{expr}` child becomes a vnode automatically; a `vnode list` child
-   (an `{each …}`) gets an implicit fragment. Idempotent: already-a-vnode passes through.
-2. **`!s`** — sugar for `get s`, gated to `.mlx` files only.
-3. **bare text is text** — `{expr}` is the *sole* value escape (a literal `(` is prose). The only
-   surprises are HTML/JSX's own: whitespace collapses, and a literal `{` needs quoting.
+A component is a function that gives markup, `counter.mlx`:
 
-Errors report **column-exact** positions in the original `.mlx` (`Positions` knows where each part of the text
-for the parser comes from).
+```ocaml
+let make ~start () =
+  let count = signal start in
+  <p>
+    <button onClick={count -= 1}>−</button>
+    <output>{!count}</output>
+    <button onClick={count += 1}>+</button>
+  </p>
+```
 
-## What renders where
+A page has it in it, `index.mlx`, and `browser.mlx` takes it over:
 
-- **SSR** (`fur.server`): `Fur.to_html` walks the vnode tree to a string; a two-pass driver
-  seeds `Data` resources so the first paint carries real data. `Fur.raw` injects verbatim markup —
-  **server-only**: the client renders it inert (hydration adopts the SSR output as-is; a fresh
-  client render shows the source as text — there is deliberately no markup-injection op in the
-  browser backend).
-- **Hydration** (`fur.client`): adopts the SSR DOM node-by-node with tag validation — a
-  drifted node is rebuilt, never silently patched wrong.
-- **Reconciliation** (in `fennec.fur`, the core): keyed diffs move only displaced nodes (LIS
-  minimal-move); component re-renders patch in place and track root-shape swaps.
-- **Head / Data / Router**: data-driven reactive `<head>` (deepest-wins merge), SSR-seeded typed
-  resources (`Data.model` with a `Json.t` of yours; `Data.local` with its fetcher in the component, which the
-  browser's bundle never has and which is asked by the page's own address, behind the page's guards),
-  and a base-aware isomorphic router.
+```ocaml
+let () =
+  print_string
+    (document
+       <html lang="en">
+         <head><title>Counter</title></head>
+         <body>
+           <main id="page"><Counter start=3 /></main>
+           <script src="browser.bc.js"></script>
+         </body>
+       </html>)
+```
 
-A `Data` resource is `Loading` until its JSON arrives, then `Ready`; readers serve the `fallback`
-until then. A failed fetch keeps the fallback (degrade, never crash) — surfacing fetch errors is a
-deliberate future extension of the `set_source` contract.
+```ocaml
+let () = Fur_csr.start_page ~into:"page" (fun () -> <Counter start=3 />)
+```
 
-## Package map
+And the `dune` file:
 
-| Lib | Role |
-|---|---|
-| `fur` | the engine: signals, elements, head, data, router, the reconciler, `to_html` |
-| `fur.server` | rendering for a web server, the dispatch to the apps, e-mails |
-| `fur.client` | what a page boots in the browser |
-| `fur.platform`, `.native`, `.browser` | the one split between both, a virtual library |
-| `fur.spec`, `fur.html` | HTML's elements and attributes, and functions for them in an `.ml` |
-| `fur.ppx`, `fur.ppx.rules` | what makes a component of a file, and the same for a ppx that does more |
-| `fur.mlx` | the syntax of a `.mlx`: `Surface` for the markup, and the parser of mlx |
-| `fur.tools` | routes, styles, islands and the browser's copies, of the files of an app |
-| `fur` (command) | `fur.mlx` and `fur.tools` for the rules of a build |
+```dune
+(library
+ (name counter)
+ (modules counter)
+ (libraries fur)
+ (flags (:standard -open Fur))
+ (preprocess (pps fur.ppx)))
 
-## Design points
+(executable
+ (name index)
+ (modules index)
+ (libraries counter fur)
+ (flags (:standard -open Fur))
+ (preprocess (pps fur.ppx)))
 
-- **React-class by choice**: component-coarse reactivity over a vdom. Solid/Svelte fine-grained is a
-  known ceiling, not chased — the bundle floor and the reconciler stay small.
-- **Zero platform branching**: the engine is pure; native/browser differences live behind the
-  virtual `Platform` module, resolved at link time.
-- **The bundle pays only for what it uses**: unused Form/Data/Sift are DCE'd from app bundles
-  (verified: an app using none of them ships none of them); inline tests are stripped from client
-  mirrors by the ppx flag.
+(executable
+ (name browser)
+ (modules browser)
+ (modes js)
+ (libraries counter fur fur.client)
+ (flags (:standard -open Fur))
+ (preprocess (pps fur.ppx)))
+
+(rule
+ (with-stdout-to index.html (run ./index.exe)))
+```
+
+`dune build`, then open `_build/default/index.html`. The 3 is there before any JavaScript has run.
+
+## How it works
+
+What stands above the markup runs once, when a component appears. The markup runs again whenever a signal that it reads has changed, and only what is different changes on the page:
+
+```ocaml
+let search ~among () =
+  let words = signal "" in
+  <section>
+    <input placeholder="Who?" value={!words} onInput={words := target_value ()} />
+    <ul>
+      {each (List.filter (fun fox -> Hunting.finds !words fox) among) (fun fox -> <li key={fox}>{fox}</li>)}
+    </ul>
+  </section>
+```
+
+There are no hooks with rules to learn, no lists of dependencies, and no `useMemo`. `!words` reads a signal, `words := …` sets it.
+
+## What takes one line here
+
+**Pages are files.** `foxes/name_.mlx` is `/foxes/:name`. Links are checked, and following one loads no page:
+
+```ocaml
+let fox () = <p>This is {param_or "name" "nobody"}. <a href={p "/foxes/%s" "Ada"}>Visit Ada</a></p>
+```
+
+**Data beside what shows it.** The server fetches it while it renders, and the browser finds it in the page:
+
+```ocaml
+let weather () =
+  let now = Data.string "/api/weather" ~fallback:"…" () in
+  <p onClick={Data.refetch now}>{Data.value now}</p>
+```
+
+**The head, from where it is known.** The deepest component wins, and the browser keeps it up to date:
+
+```ocaml
+let article ~title ~text () =
+  Head.title title;
+  Head.description (String.sub text 0 80);
+  <article><h1>{title}</h1>{text}</article>
+```
+
+**Styles that stay at home.** They are for the elements of their file, and the same component goes out as a mail with its styles where mail programs want them:
+
+```text
+[%%style {css| .card { padding: 1rem } .card:hover { border-color: var(--night) } |css}]
+```
+
+**Shortcuts, timers, the clipboard, drag and drop, local storage**, each a function that ends with its component:
+
+```ocaml
+let clock () =
+  let time = signal (now ()) in
+  every 1. (fun () -> time := now ());
+  on_key (fun key -> if key = "c" then Browser.copy (Time.clock !time) ignore);
+  <time datetime={Time.iso !time}>{Time.clock !time}</time>
+```
+
+## Behind any server
+
+A server gives a path, and gets a page. With [paw](https://github.com/fennec-ml/paw) that is a whole site:
+
+```text
+let () = Paw.serve [ Paw.endpoint () |> Paw.app (Fur_ssr.handler ~mounts:[ Pages.Routes.mount ]) ]
+```
+
+Any number of pages are rendered at the same time, on all cores, and none ever sees anything of another. The same function writes a static site, as [the example](examples/site) does.
+
+## How fast
+
+On one core of an Apple M5, from components to HTML:
+
+| | HTML | time |
+|---|--:|--:|
+| A feed of 200 posts | 24 KB | 70 µs |
+| A table of 1000 rows | 117 KB | 570 µs |
+| A long article | 178 KB | 35 µs |
+
+`dune exec --release --workspace release.workspace bench/speed.exe` measures yours. The command that reads `.mlx` starts in milliseconds, so an edit is on the page before you have looked up.
+
+## Read on
+
+- [Examples](examples): the counter from above, and a site made of files with its test.
+- [The documentation](https://ocaml.org/p/fur/latest/doc): [markup](https://ocaml.org/p/fur/latest/doc/markup.html), [an app](https://ocaml.org/p/fur/latest/doc/app.html), and every function.
+- [How it works](doc/design.md) and [how to change it](CONTRIBUTING.md).
+
+## The family
+
+A fennec is the fox of the desert, where OCaml lives. [Fennec](https://github.com/Anonyfox/fennec) is the web framework, and its parts stand on their own feet:
+[**hunt**](https://github.com/fennec-ml/hunt) finds the bugs, [**burrow**](https://github.com/fennec-ml/burrow) keeps the data safe,
+[**paw**](https://github.com/fennec-ml/paw) touches the network, **fur** is what everybody sees.
+
+## License
+
+MIT. The parser in [lib/mlx/parser](lib/mlx/parser) is OCaml's own with the elements of [mlx](https://github.com/ocaml-mlx/mlx), under
+[OCaml's license](lib/mlx/parser/LICENSE).
+
+Made by [Fox](https://anonyfox.com).

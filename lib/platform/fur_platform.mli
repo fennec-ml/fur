@@ -1,6 +1,6 @@
 (** What a component wants of the place where it runs. A program on a server links [fur.platform.native], a page
     [fur.platform.browser], so nothing asks at run time, and no code of a browser gets into a server. Components do not call this:
-    they have {!Fur.Browser}, {!Fur.Event} and {!Fur.Data}.
+    they have {!Fur.Browser}, {!Fur.Data} and the functions of {!Fur} for events and time.
 
     On a server nothing here does anything, and what is asked for is [""], [None] or [false], unless it says something else. *)
 

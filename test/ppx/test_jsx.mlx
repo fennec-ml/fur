@@ -215,15 +215,15 @@ module Greeter = struct
     { Json.write = (fun p -> Printf.sprintf "[%S,%d]" p.who p.times);
       read = (fun s -> match Scanf.sscanf s "[%S,%d]" (fun who times -> { who; times }) with p -> Ok p | exception _ -> Error s) }
   let greet (p : t) () () = Fur.h "b" [] [ Fur.text ("hi " ^ p.who ^ " x" ^ string_of_int p.times) ]
-  let island = Island.v "web/components/greeter.mlx" json greet
+  let island = Island.v "components/greeter.mlx" json greet
 end
 
 module Ping = struct
-  let island = Island.plain "web/components/ping.mlx" (fun () () -> Fur.h "i" [] [ Fur.text "ping" ])
+  let island = Island.plain "components/ping.mlx" (fun () () -> Fur.h "i" [] [ Fur.text "ping" ])
 end
 
 module Echo = struct
-  let island = Island.v "web/components/echo.mlx" { Json.write = Printf.sprintf "%S"; read = Result.ok } (fun s () () -> Fur.h "u" [] [ Fur.text s ])
+  let island = Island.v "components/echo.mlx" { Json.write = Printf.sprintf "%S"; read = Result.ok } (fun s () () -> Fur.h "u" [] [ Fur.text s ])
 end
 
 let%test "<M.island field=… /> = Island.render M.island M.{ field = … } (attributes are the props record)" =

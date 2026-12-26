@@ -206,10 +206,10 @@ let answer key =
 let declare name fetcher =
   match (Sys.backend_type, Platform.slot_get render_scope_slot) with
   | Other _, _ ->
-      (* the ppx leaves the fetcher out of web/'s copy for the browser; here it did not, and everybody can read it *)
+      (* the ppx was not told that this is the browser's copy, and now everybody can read it *)
       failwith
-        ("fur: the server's fetcher of " ^ name ^ " is in the browser's bundle, with everything it uses. Write it in a \
-          component of web/, whose copy for the browser is made without it")
+        ("fur: the server's fetcher of " ^ name ^ " is in the browser's bundle, with everything it uses. A library with \
+          such a component needs a copy for the browser, with (pps fur.ppx -browser)")
   | _, None -> () (* outside of a render there is no page that could have it *)
   | _, Some _ -> Table.set (Per_render.get_or fetchers Table.create) (local_key name) fetcher
 

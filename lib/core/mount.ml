@@ -6,7 +6,7 @@ type t = {
   root : unit -> unit -> Markup.vnode;  (* the layout of the app *)
   router : Router.t;
   document : Doc.ctx -> Markup.vnode;
-  app : string;  (* web/apps/<app>, whose bundle is at /_apps/<app>/main.js *)
+  app : string;  (* its name, and its bundle is at /_apps/<app>/main.js *)
   static : bool;  (* no bundle of its own, only islands *)
 }
 

@@ -1,0 +1,2 @@
+let link path name = <a href={path} class={if pathname () = path then "here" else ""}>{name}</a>
+let view = <div><nav>{link "/" "Foxes"}{link "/about" "About"}</nav><main>{outlet ()}</main></div>

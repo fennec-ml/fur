@@ -40,7 +40,7 @@ let%test "a mistake is told of the file and the place where it is written" =
   mistake "let v = <p>hello world {1 + 2}</p>" = None
   && mistake "let a = 1\nlet v = <p>oops here {1 + }</p>" = Some ("card.mlx", 2, 26)
 
-(* A copy that dune makes with [copy_files#] says in its first line of what: [# 1 "web/components/card.mlx"]. Everything is told
+(* A copy that dune makes with [copy_files#] says in its first line of what: [# 1 "components/card.mlx"]. Everything is told
    of that file, and the line is none of its. *)
 let authored ~file source =
   match String.index_opt source '\n' with

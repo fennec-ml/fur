@@ -1,4 +1,4 @@
-; What Fur costs: `dune exec --release fur/bench/speed.exe`. It is no test and nothing builds it along.
+; What a page costs: dune exec --release --workspace release.workspace bench/speed.exe
 
 (executable
  (name speed)

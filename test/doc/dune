@@ -1,0 +1,46 @@
+; The compiler reads every example of the documentation.
+
+(executable
+ (name extract)
+ (modules extract))
+
+(rule
+ (deps
+  ../../README.md
+  (glob_files ../../doc/*.mld)
+  (glob_files ../../lib/core/*.mli)
+  (glob_files ../../lib/server/*.mli)
+  (glob_files ../../lib/client/*.mli)
+  (glob_files ../../lib/tools/*.mli))
+ (action
+  (with-stdout-to
+   examples.mlx
+   (run ./extract.exe %{deps}))))
+
+(library
+ (name names)
+ (modules names)
+ (wrapped false)
+ (preprocess
+  (pps fur.ppx))
+ (flags
+  (:standard -open Fur))
+ (libraries fur))
+
+; Of the warnings only those that tell of a missing argument or a missing case.
+
+(library
+ (name examples)
+ (modules examples)
+ (modes byte)
+ (flags
+  (:standard -w -a+5+6+8+10 -open Fur))
+ (preprocess
+  (pps fur.ppx))
+ (libraries names fur fur.server fur.client))
+
+(rule
+ (alias runtest)
+ (deps examples.cma)
+ (action
+  (progn)))

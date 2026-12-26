@@ -4,7 +4,7 @@
    a page embeds it as [<Oracle.island deck=(d) />] (the ppx lowers that to [Island.render]). The server emits a <fur-island> marker carrying the
    name + the props JSON (as the props' own {!Json.t} writes it) around
    the SSR'd view, and notes that this render used an island; the islands bundle (generated from
-   every island in web/components) hydrates each marker in place. A page with no island ships no JS. *)
+   every island in components) hydrates each marker in place. A page with no island ships no JS. *)
 
 open Markup
 module Platform = Fur_platform
@@ -35,7 +35,7 @@ let decode t text = t.json.read text
 let%fixture text_json () = { Json.write = Printf.sprintf "%S"; read = (fun s -> try Ok (Scanf.sscanf s "%S" Fun.id) with _ -> Error "no text") }
 
 let%test "Island: the props round-trip through the codec (what the browser decodes)" =
-  let island_ = v "web/components/greeter.mlx" (text_json ()) (fun _ () () -> Markup.text "") in
+  let island_ = v "components/greeter.mlx" (text_json ()) (fun _ () () -> Markup.text "") in
   decode island_ ("\"bo\"") = Ok "bo" && name island_ = "greeter"
 
 let render t p =
@@ -46,7 +46,7 @@ let render t p =
 
 (* islands: the server half — the marker, its props, the per-render flag, the document slot *)
 let%test "Island.render: the SSR'd view inside a marker carrying the name + the props JSON" =
-  let island_ = v "web/components/greeter.mlx" (text_json ()) (fun who () () -> Markup.h "b" [] [ Markup.text ("hi " ^ who) ]) in
+  let island_ = v "components/greeter.mlx" (text_json ()) (fun who () () -> Markup.h "b" [] [ Markup.text ("hi " ^ who) ]) in
   let html = Data.with_context (fun () -> Markup.to_html (render island_ "ana")) in
   Hunt_unit.contains html {|<fur-island data-island="greeter" data-props="&quot;ana&quot;"|}
   && Hunt_unit.contains html "<b>hi ana</b></fur-island>"

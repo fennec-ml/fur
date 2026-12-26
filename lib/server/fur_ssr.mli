@@ -1,23 +1,16 @@
-(** The server render driver: a request path in, the mounted app's page out.
+(** The pages of an app, for a server.
 
-    [handler ~mounts] dispatches the path to the mount whose base is the
-    longest prefix, renders the page in its own context, and assembles the app's document.
-    - Per-request state is isolated, so renders run in parallel on every domain: the data seeds, the
-      head tags, the active route, and what the render registered to clean up.
-    - A page that asks for no data renders exactly once.
-    - With data, each pass fetches what the page asked for and renders again, until it asks for
-      nothing new (at most 16 passes). The seeds are embedded for the client's first paint.
+    [handler ~mounts target] takes the path of a request, with its query. [None] says that it belongs to no app. Otherwise it is the page, which is rendered when it is
+    called:
 
-    [None] says that no mount claims the path (the server's own 404 follows). Else it is the page, which is
-    rendered when it is called: with status 200, or 404 for the app's not-found page ([rest__.mlx]), also when a
-    page raises {!Fur.Missing}.
+    - with a 200, or with a 404 if the app has no such page, or the page raises {!Fur.Missing};
+    - in a context of its own, so any number may be rendered at the same time, on all cores;
+    - once, if no component asks for data. Otherwise that is fetched, and it is rendered again.
 
-    - [?styles] is inlined into the document's [<style>].
-    - [?head_extra] is appended to the rendered head.
-    - [?source] gives the values of {!Fur.Data.string} and {!Fur.Data.model} by their address.
+    A browser asks for a single value of a page, too, see {!Fur.Data.local}. Then that is the answer, as JSON or as a text, or a 404.
 
-    The browser may ask for one value of a page, the {!Fur.Data.local} of a component: then that is the answer, as JSON
-    or as text, or a 404 if no component of this page has it. *)
+    [styles] is CSS for the document, [head_extra] comes behind what the components say for the [<head>], and [source] has the values of {!Fur.Data.string} and
+    {!Fur.Data.model} by their address. *)
 val handler :
   ?styles:string -> ?head_extra:string -> ?source:(string -> string option) -> mounts:Fur.Mount.t list ->
   string -> (unit -> [> `Html of int * string | `Json of int * string | `Text of int * string ]) option
