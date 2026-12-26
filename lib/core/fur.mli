@@ -417,8 +417,8 @@ end
 
     [fur routes] makes this from the files of a folder. In a browser a link to one of these is followed without loading a page. *)
 
-(** The page, where the layout wants it. *)
-val outlet : unit -> vnode
+(** The page, where the layout wants it. A layout within that one says for which part of the address it is, see {!val:Router.page}. *)
+val outlet : ?within:string -> unit -> vnode
 
 (** A parameter of the route, what [:name] stands for in this address: ["grün"] for [/tags/gr%C3%BCn]. In the rest of a page that takes any, ["*"], a slash parts two
     names, and one that belongs to a name stays [%2F]. *)
@@ -476,10 +476,14 @@ module Router : sig
 
   (** The first that fits is taken. [:name] is one segment, and [*rest] at the end all that are left.
       @param apart whether a link there loads it, and a link from there loads the next one, because the server has something to say first: who may
-        open it. Only its own query changes without that (default: [false]) *)
-  val page : ?name:string -> ?apart:bool -> string -> page -> t -> t
+        open it. Only its own query changes without that (default: [false])
+      @param within the layouts between the one of the app and this page, the outermost first, each with the beginning of the pattern that it is for:
+        [~within:[ ("/p/:pack", Pack.make); ("/p/:pack/settings", Settings.make) ]]. A layout shows what is in it with
+        [outlet ~within:"/p/:pack" ()]. It stays, with all that has been done in it, from one of its pages to the next, as long as that part of
+        the address is the same *)
+  val page : ?name:string -> ?apart:bool -> ?within:(string * page) list -> string -> page -> t -> t
 
-  (** An address that the server answers in a way of its own, a form perhaps: a link there loads it. It stands before a {!page} that
+  (** An address that the server answers in a way of its own, a form perhaps: a link there loads it. It stands before a {!val-page} that
       would take it as well, as [/products/new] before [/products/:id]. *)
   val elsewhere : string -> t -> t
 
@@ -510,7 +514,7 @@ module Router : sig
   val param_or : string -> string -> string
   val current_path : t -> string
   val query_params : t -> (string * string) list
-  val outlet : t -> vnode
+  val outlet : ?within:string -> t -> vnode
   val navigate : string -> unit
 
   (** The address has changed, and somebody else has done it. *)

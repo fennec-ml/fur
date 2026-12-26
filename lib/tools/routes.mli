@@ -4,7 +4,7 @@
     - [products/id_.mlx] is [/products/:id]
     - [docs/rest__.mlx] is [/docs/*], everything below that no other page takes
     - [not_found.mlx] of the app itself is its page for what is not there, with a 404
-    - [layout.mlx] stands around all of them, and [main.mlx] says where the app is and what document it has
+    - [layout.mlx] stands around all of them, [docs/layout.mlx] within it around those in [docs], and [main.mlx] says where the app is and what document it has
 
     Each is a module with a [make], in a library with [(include_subdirs qualified)]. *)
 
@@ -31,6 +31,10 @@ val pages : string -> page list
 
 (** The same for pages that somebody else has found. *)
 val in_order : page list -> page list
+
+(** [layouts files file]: the layouts between that of the app and this page, by the files of the app, the outermost first, each with the
+    pattern of its folder: [("/p/:pack", "p/pack_/layout.mlx")]. *)
+val layouts : string list -> string -> (string * string) list
 
 (** Whether the app is without a bundle of its own, with [let static = true] in its [main.mlx]. *)
 val is_static : string -> bool

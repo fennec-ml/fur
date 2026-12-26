@@ -81,6 +81,19 @@ module Greeter = struct
   let island = Island.v "greeter.mlx" text make
 end
 
+(* it stands within the layout of the app, around the rooms of one den *)
+module Rooms = struct
+  let make () =
+    let knocks = signal 0 in
+    <section>
+      <h2>{param_or "den" ""}</h2>
+      <a id="to-pantry" href={"/dens/" ^ param_or "den" "" ^ "/pantry"}>Pantry</a>
+      <a id="to-other" href="/dens/ochre/pantry">Another den</a>
+      <button id="knock" onClick={knocks += 1}>{!knocks}</button>
+      {outlet ~within:"/dens/:den" ()}
+    </section>
+end
+
 let document (ctx : Doc.ctx) =
   <html lang={Doc.lang ctx}>
     {Doc.head ctx}
@@ -102,7 +115,9 @@ let app =
       |> page "/" (fun _ -> Home.make ())
       |> page "/foxes" (fun _ -> Foxes.make ())
       |> page "/foxes/:id" (fun _ -> Fox.make ~id:(Option.get (Router.param "id")) ())
-      |> page "/chart" (fun _ -> Chart.make ());
+      |> page "/chart" (fun _ -> Chart.make ())
+      |> Router.page ~within:[ ("/dens/:den", Rooms.make) ] "/dens/:den" (fun () () -> <p id="room">hall</p>)
+      |> Router.page ~within:[ ("/dens/:den", Rooms.make) ] "/dens/:den/pantry" (fun () () -> <p id="room">pantry</p>);
     document;
     app = "den";
     static = false }

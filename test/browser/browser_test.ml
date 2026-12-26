@@ -72,6 +72,11 @@ let%browser "links are followed without loading a page, and back again" = fun pa
   |> expect_js "document.title === 'The den' && document.documentElement.lang === 'en'"
   |> expect_js "document.querySelectorAll('title').length === 1 && window.sameDocument" |> expect_no_errors |> ignore
 
+let%browser "a layout within a layout stays from one of its pages to the next, and is a new one for something else" = fun page ->
+  page |> kept |> goto "/dens/thorns" |> alive |> all_from_server |> click "#knock" |> click "#knock" |> click "#to-pantry"
+  |> expect_text_is "#room" "pantry" |> expect_text_is "#knock" "2" |> back |> expect_text_is "#room" "hall" |> expect_text_is "#knock" "2"
+  |> click "#to-other" |> expect_text_is "#room" "pantry" |> expect_text_is "h2" "ochre" |> expect_text_is "#knock" "0" |> expect_no_errors |> ignore
+
 let%browser "nobody at an address" = fun page ->
   page |> goto "/foxes/nobody" |> expect_text_is "#missing" "nobody is here" |> alive |> expect_text_is "#missing" "nobody is here" |> ignore
 

@@ -80,6 +80,21 @@ let%test "two pages of one path are refused, and so is a page behind a rest" =
   && refused [ "a_b.mlx"; "a/b.mlx" ] = "a/b.mlx and a_b.mlx have the same name in Paths. Keep one of them."
   && Hunt_unit.contains (refused [ "rest__/x.mlx" ]) "nothing can follow a rest"
 
+let layouts files file =
+  let rec below before = function
+    | [] | [ _ ] -> []
+    | folder :: rest ->
+      let here = before @ [ folder ] in
+      let layout = String.concat "/" (here @ [ "layout.mlx" ]) in
+      (if List.mem layout files then [ (pattern (List.map segment here), layout) ] else []) @ below here rest
+  in
+  below [] (String.split_on_char '/' file)
+
+let%test "between the layout of the app and a page are those of its folders" =
+  let files = [ "layout.mlx"; "p/pack_/layout.mlx"; "p/pack_/settings/layout.mlx"; "p/index.mlx" ] in
+  layouts files "p/index.mlx" = [] && layouts files "about.mlx" = [] && layouts files "p/pack_/settings.mlx" = [ ("/p/:pack", "p/pack_/layout.mlx") ]
+  && layouts files "p/pack_/settings/plan.mlx" = [ ("/p/:pack", "p/pack_/layout.mlx"); ("/p/:pack/settings", "p/pack_/settings/layout.mlx") ]
+
 let is_static app =
   let main = Filename.concat app "main.mlx" in
   Sys.file_exists main && List.exists (String.starts_with ~prefix:"let static = true") (String.split_on_char '\n' (Files.read main))
@@ -89,7 +104,7 @@ let%test "an app is static only by a line of its own" =
   static "let base = \"\"\nlet static = true" && (not (static "let base = \"\"")) && not (static "let f () =\n  let static = true in ()")
 
 (* as dune calls the module of a file: Products.Id_ *)
-let module_ page = String.concat "." (List.map String.capitalize_ascii (String.split_on_char '/' (Filename.chop_suffix page.file ".mlx")))
+let module_ file = String.concat "." (List.map String.capitalize_ascii (String.split_on_char '/' (Filename.chop_suffix file ".mlx")))
 
 (* the folder of the app has its name, also from inside of it *)
 let app_name app = match Filename.basename app with "." -> Filename.basename (Sys.getcwd ()) | name -> name
@@ -97,7 +112,11 @@ let app_name app = match Filename.basename app with "." -> Filename.basename (Sy
 let write ~app ~into =
   let pages = pages app in
   let not_found = if Sys.file_exists (Filename.concat app not_found) then " ~not_found:Not_found.make" else "" in
-  let route page = Printf.sprintf "  |> Router.page %S %s.make\n" (pattern page.segments) (module_ page) in
+  let files = Files.mlx app in
+  let route page =
+    let within = List.map (fun (part, layout) -> Printf.sprintf "(%S, %s.make)" part (module_ layout)) (layouts files page.file) in
+    Printf.sprintf "  |> Router.page%s %S %s.make\n" (if within = [] then "" else " ~within:[ " ^ String.concat "; " within ^ " ]") (pattern page.segments) (module_ page.file)
+  in
   let path page =
     let holes = List.filter_map (function Literal _ -> None | Param p -> Some (p, value p) | Rest r -> Some ("*", value r)) page.segments in
     Printf.sprintf "let %s %s = Router.at Main.base %S [%s]\n" (name page.segments)
@@ -121,12 +140,13 @@ let write ~app ~into =
 let%test "what is written for an app" =
   Hunt_unit.with_files
     [ ("shop/main.mlx", "let base = \"\"\nlet static = true\n"); ("shop/layout.mlx", ""); ("shop/index.mlx", ""); ("shop/new.mlx", "");
-      ("shop/products/id_.mlx", ""); ("shop/docs/rest__.mlx", ""); ("shop/not_found.mlx", "") ]
+      ("shop/products/id_.mlx", ""); ("shop/docs/rest__.mlx", ""); ("shop/docs/layout.mlx", ""); ("shop/not_found.mlx", "") ]
   @@ fun folder ->
   let app = Filename.concat folder "shop" in
   write ~app ~into:app;
   let routes = Files.read (Filename.concat app "routes.ml") and paths = Files.read (Filename.concat app "paths.ml") in
   Hunt_unit.contains routes "Router.make ~base ~not_found:Not_found.make ()" && Hunt_unit.contains routes "|> Router.page \"/products/:id\" Products.Id_.make"
+  && Hunt_unit.contains routes "|> Router.page ~within:[ (\"/docs\", Docs.Layout.make) ] \"/docs/*\" Docs.Rest__.make"
   && Hunt_unit.contains routes "app = \"shop\"; static = true"
   && Hunt_unit.contains paths "let root () = Router.at Main.base \"/\" []\n" && Hunt_unit.contains paths "let new_ () = "
   && Hunt_unit.contains paths "let products_id ~id = Router.at Main.base \"/products/:id\" [(\"id\", id)]\n"

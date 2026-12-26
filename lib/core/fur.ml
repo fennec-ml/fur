@@ -37,7 +37,7 @@ let query name = List.assoc_opt name (query_params ())
 let pathname () = let r = Router.current () in Router.absolutize (Router.base r) (Router.current_path r)
 let navigate = Router.navigate
 let sync_path = Router.sync_path
-let outlet () = Router.outlet (Router.current ())
+let outlet ?within () = Router.outlet ?within (Router.current ())
 let not_found = Router.mark_not_found
 
 let%test "pathname: the current path, absolute, without its query" =

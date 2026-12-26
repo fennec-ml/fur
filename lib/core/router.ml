@@ -10,7 +10,7 @@ module Platform = Fur_platform
 type page = unit -> (unit -> vnode)
 
 (* without a page the server answers there in a way of its own *)
-type route = { pattern : Matcher.t; name : string; page : page option; apart : bool }
+type route = { pattern : Matcher.t; name : string; page : page option; apart : bool; within : (string * page) list }
 type t = { base : string; mutable routes : route list; not_found : page option;
            current : string signal; mutable cur_params : Matcher.params;
            search : (string * string) list signal;  (* the current URL's query, decoded *)
@@ -49,12 +49,12 @@ let is_missing rel = Data.seed missing_key = Some rel
 (* A page says that what it should show does not exist. The outlet forgets it with the next render, so it has to be said in each. *)
 let mark_not_found () = (current ()).last_not_found <- true
 
-let page ?name ?(apart = false) pattern p t =
-  t.routes <- t.routes @ [ { pattern = Matcher.of_string pattern; name = Option.value name ~default:pattern; page = Some p; apart } ];
+let page ?name ?(apart = false) ?(within = []) pattern p t =
+  t.routes <- t.routes @ [ { pattern = Matcher.of_string pattern; name = Option.value name ~default:pattern; page = Some p; apart; within } ];
   t
 
 let elsewhere pattern t =
-  t.routes <- t.routes @ [ { pattern = Matcher.of_string pattern; name = pattern; page = None; apart = false } ];
+  t.routes <- t.routes @ [ { pattern = Matcher.of_string pattern; name = pattern; page = None; apart = false; within = [] } ];
   t
 
 (* the first route that takes a relative path, and what stands in its holes *)
@@ -62,7 +62,7 @@ let first t rel =
   let names = Path.split rel in
   List.find_map (fun r -> Option.map (fun params -> (r, params)) (Matcher.read r.pattern names)) t.routes
 
-let route t rel = Option.bind (first t rel) (fun (r, params) -> Option.map (fun page -> (page, params)) r.page)
+let route t rel = Option.bind (first t rel) (fun (r, params) -> Option.map (fun page -> (r, page, params)) r.page)
 
 let relativize base abs =
   if base = "" || base = "/" || not (Path.covers base abs) then abs
@@ -267,18 +267,64 @@ let navigate abs =
   if !is_browser && not (handles (current ()) abs) then Platform.location_assign abs
   else (Platform.push_state abs; sync_path abs)
 
-(* the routed outlet: a component that reactively renders the matched page,
-   keyed by the relative path so a path change swaps the page instance *)
-let outlet t : vnode =
-  comp ~cid:"__router_outlet" (fun () -> fun () ->
+(* The part of a path that a layout is for: /p/sand of /p/sand/settings, if it is the layout of /p/:pack. *)
+let part_of rel layout =
+  let rec first n = function name :: rest when n > 0 -> name :: first (n - 1) rest | _ -> [] in
+  String.concat "/" (first (List.length (Path.split layout)) (Path.split rel))
+
+let rec behind layout = function [] -> None | (name, _) :: rest -> if name = layout then Some rest else behind layout rest
+
+(* What is shown in the outlet of a layout, [""] for the outermost one: the next layout of the page, and in the last one the page. Each is known by its part of
+   the path, so a layout stays as it is while that does, and a page is another one with each path.
+
+   The outlets hear of a new path in any order. One whose layout is about to go shows nothing, or the next page would begin in there and then once more in its own. *)
+let outlet ?(within = "") t : vnode =
+  comp ~cid:"__router_outlet" (fun () ->
+    let mine = part_of (peek t.current) within in
+    fun () ->
     let rel = get t.current in
     match (if is_missing rel then None else route t rel) with
-    | Some (page, params) -> t.last_not_found <- false; t.cur_params <- params; comp ~cid:rel page
+    | Some (r, page, params) -> (
+      t.last_not_found <- false; t.cur_params <- params;
+      match if within = "" then Some r.within else if part_of rel within = mine then behind within r.within else None with
+      | Some ((layout, frame) :: _) -> comp ~cid:(String.concat " " [ "layout"; layout; part_of rel layout ]) frame
+      | Some [] -> comp ~cid:rel page
+      | None -> text "")
+    | None when within <> "" -> text ""
     (* the unmatched path binds as the tail, like a matched catch-all's: no leading slash *)
     | None -> t.last_not_found <- true; t.cur_params <- Option.get (Matcher.match_one ~pattern:"/*" rel);
       (match t.not_found with
        | Some pg -> comp ~cid:("__nf:" ^ rel) pg
        | None -> text ""))
+
+let%fixture packs ?(counted = ignore) () =
+  let named name = fun () -> counted name; fun () -> text (name ^ " ") in
+  let frame name within = fun () -> counted name; fun () -> h name [] [ outlet ~within (current ()) ] in
+  let pack = ("/p/:pack", frame "pack" "/p/:pack") and settings = ("/p/:pack/settings", frame "settings" "/p/:pack/settings") in
+  make ~base:"/app" ~not_found:(named "lost") ()
+  |> page "/" (named "start") |> page ~within:[ pack ] "/p/:pack" (named "boards") |> page ~within:[ pack ] "/p/:pack/members" (named "members")
+  |> page ~within:[ pack; settings ] "/p/:pack/settings" (named "general") |> page ~within:[ pack; settings ] "/p/:pack/settings/plan" (named "plan")
+
+let%test "each layout stands around those that are deeper, and all of them around the page" =
+  let t = packs () in
+  activate t;
+  let shown path = set_path t ("/app" ^ path); Markup.to_html (outlet t) in
+  shown "/" = "start " && shown "/p/sand" = "<pack>boards </pack>" && shown "/p/sand/settings/plan" = "<pack><settings>plan </settings></pack>"
+  && shown "/p/sand/nope" = "lost " && rendered_not_found t
+
+let%test "a layout stays from one of its pages to the next, and nothing begins twice; for another pack it is another one" =
+  let begun = ref [] in
+  let t = packs ~counted:(fun name -> begun := name :: !begun) () in
+  activate t;
+  set_path t "/app/p/sand";
+  let module Dom = Reconcile.Make (Reconcile.Fake) in
+  let root = Reconcile.Fake.create_element "" in
+  ignore (Dom.mount_root root (fun () -> h "main" [] [ outlet t ]));
+  let goes path = begun := []; set_path t ("/app" ^ path); List.rev !begun in
+  List.rev !begun = [ "pack"; "boards" ]
+  && goes "/p/sand/members" = [ "members" ] && goes "/p/sand/settings" = [ "settings"; "general" ] && goes "/p/sand/settings/plan" = [ "plan" ]
+  && goes "/p/sand" = [ "boards" ] && goes "/p/dune" = [ "pack"; "boards" ] && goes "/p/dune/settings" = [ "settings"; "general" ]
+  && goes "/p/rock/settings" = [ "pack"; "settings"; "general" ] && goes "/nope" = [ "lost" ] && goes "/" = [ "start" ]
 
 (* ambient param access for the active app's current route (page reads `param "id"`
    instead of receiving + destructuring a params assoc) *)
