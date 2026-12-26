@@ -6,7 +6,7 @@ let dispatch mounts target = Fur.Mount.of_path mounts (match String.index_opt ta
 
 (* Each render has a context of its own, since others run at the same time on other cores and fibers. After 16 rounds a page is as it is: something in it asks for
    another address each time. *)
-let handler ?(styles = "") ?(head_extra = "") ?source ~(mounts : Fur.Mount.t list) (request : string) =
+let handler ?(styles = "") ?(head_extra = "") ?source ?(drawing = fun _ draw -> draw ()) ~(mounts : Fur.Mount.t list) (request : string) =
   let address, wanted = Fur.Data.asked request in
   (* A page that raises [Missing] is answered by the app's own page for that, in a render of its own: what the first had fetched is not for whoever gets this one. Only
      what Fur itself had put into the seed comes along, as the message that a session gives out once. *)
@@ -24,7 +24,7 @@ let handler ?(styles = "") ?(head_extra = "") ?source ~(mounts : Fur.Mount.t lis
         Fur.Router.render_missing router)
       instead_of;
     let render_root = m.root () in
-    match (Fur.Data.rendered ?source (fun () -> Fur.to_html (render_root ())), wanted) with
+    match (Fur.Data.rendered ?source (fun () -> drawing m (fun () -> Fur.to_html (render_root ()))), wanted) with
     | exception Fur.Missing when instead_of = None -> page ~instead_of:(Fur_platform.seed_table ()) m
     | _, Some key -> Fur.Data.answer key
     | body, None ->
@@ -40,7 +40,7 @@ let%fixture app pages =
   let router = List.fold_left (fun router (path, page) -> Fur.Router.page path page router) (Fur.Router.make ~not_found:(fun () () -> Fur.text "no such den") ()) pages in
   { Fur.Mount.base = ""; root = (fun () () -> Fur.h "main" [] [ Fur.outlet () ]); router; document = (fun ctx -> Fur.raw ctx.body); app = "book"; static = false }
 
-let%fixture answer ?source app path = match (Option.get (handler ?source ~mounts:[ app ] path)) () with `Html page -> page | _ -> failwith "no page"
+let%fixture answer ?source ?drawing app path = match (Option.get (handler ?source ?drawing ~mounts:[ app ] path)) () with `Html page -> page | _ -> failwith "no page"
 
 let%test_unit "a page without its record is the page for what is not there, with a 404, and the next one is found again" =
   let den () () = match Fur.param "id" with Some "thorns" -> Fur.text "Den of Thorns" | _ -> raise Fur.Missing in
@@ -64,3 +64,12 @@ let%test_unit "a page is rendered once, and once more for each round of data tha
   in
   is "/" "the book" 1;
   is "/fox" "fox: Vixen" 2
+
+let%test "what is around a drawing is not around what is fetched for it" =
+  let draws = ref false and said = ref [] in
+  let drawing _ draw = draws := true; Fun.protect ~finally:(fun () -> draws := false) draw in
+  let say who = said := (who, !draws) :: !said in
+  let fox () () = say "component"; Fur.text (Fur.Data.value (Fur.Data.string "fox-name" ~fallback:"…" ())) in
+  let source _ = say "source"; Some "Vixen" in
+  let page = answer ~source ~drawing (app [ ("/fox", fox) ]) "/fox" in
+  page = (200, "<!doctype html><main>Vixen</main>") && List.rev !said = [ ("component", true); ("source", false); ("component", true) ]
