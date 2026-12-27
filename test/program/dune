@@ -9,6 +9,16 @@
  (preprocess
   (pps hunt.ppx)))
 
+; One that is started once and called often
+(test
+ (name test_copies)
+ (package fur)
+ (modules test_copies)
+ (deps ../../bin/fur.exe)
+ (libraries unix fur_copies hunt.unit)
+ (preprocess
+  (pps hunt.ppx)))
+
 ; An editor's questions to ocamlmerlin-fur, where merlin is there to ask them
 (test
  (name reader)

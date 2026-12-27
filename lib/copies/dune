@@ -1,0 +1,13 @@
+; A program that is asked again and again and is started once. Whoever serves so carries this, so it needs nothing but Unix.
+
+(library
+ (name fur_copies)
+ (public_name fur.copies)
+ (synopsis "A program that is started once and answers each call with a copy of itself")
+ (libraries unix)
+ (inline_tests
+  (backend hunt.ppx))
+ (preprocess
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))

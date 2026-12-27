@@ -7,13 +7,16 @@ let usage =
                              the styles of the components in these folders, as a module
   fur mirror FOLDER PATH INTO
                              a dune.inc that copies the components, for the browser's library
-  fur islands FOLDER         the program that wakes the islands of these components|}
+  fur islands FOLDER         the program that wakes the islands of these components
+  fur copies                 waits to be called, and answers each call with a copy of itself (see Fur_copies)|}
 
 let () =
   let run f = match f () with () -> 0 | exception (Failure why | Sys_error why) -> prerr_endline ("fur: " ^ why); 1 in
   let open Fur_tools in
+  (* a loop that calls it for every save starts it once *)
+  let words = match List.tl (Array.to_list Sys.argv) with [ "copies" ] -> Fur_copies.words () | words -> words in
   exit
-    (match List.tl (Array.to_list Sys.argv) with
+    (match words with
     | [ "mlx"; file ] -> Fur_mlx.preprocess file
     | [ "routes"; app; into ] -> run (fun () -> Routes.write ~app ~into)
     | "styles" :: "--tokens" :: tokens :: into :: (_ :: _ as folders) -> run (fun () -> Styles.write ~tokens ~into folders)

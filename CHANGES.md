@@ -7,3 +7,4 @@ The first release. Fur was the components of the framework Fennec, and is there 
 - The server renders at hundreds of megabytes per second, on all cores, and the browser takes over what is there with 25 KB of JavaScript.
 - A router with checked links, the head of a page, data that comes with it, islands, scoped styles, and mails.
 - The program `fur`, by which dune reads `.mlx` and makes routes and styles, and a reader for Merlin.
+- `fur copies` and the library `fur.copies`, for a loop that calls a preprocessor at every save: it is started once, and each call takes a millisecond.

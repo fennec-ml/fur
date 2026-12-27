@@ -4,4 +4,4 @@
  (name fur)
  (public_name fur)
  (package fur)
- (libraries fur_mlx fur_tools))
+ (libraries fur_mlx fur_tools fur_copies))

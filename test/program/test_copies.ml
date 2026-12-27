@@ -1,0 +1,59 @@
+(* The program fur, started once and called often: each call has to come out as if it had been started for it. *)
+
+let fur = Unix.realpath "../../bin/fur.exe"
+let () = Sys.set_signal Sys.sigpipe Signal_ignore
+
+let read_all line =
+  let text = Buffer.create 256 and piece = Bytes.create 4096 in
+  let rec go () = match Unix.read line piece 0 4096 with 0 | (exception Unix.Unix_error (ECONNRESET, _, _)) -> () | n -> Buffer.add_subbytes text piece 0 n; go () in
+  go ();
+  Unix.close line;
+  Buffer.contents text
+
+let%fixture in_a_folder f =
+  Hunt_unit.with_files
+    [ ("card.mlx", "let view = <p>\"a\"</p>\n"); ("list.mlx", String.concat "" (List.init 400 (Printf.sprintf "let v%d = <li class=\"x\">\"b\"</li>\n"))); ("wrong.mlx", "let view = <p>\n") ]
+    (fun folder ->
+      let folder = Unix.realpath folder in
+      let program = Fur_copies.start [ fur; "copies" ] in
+      Fun.protect ~finally:(fun () -> Fur_copies.close program) (fun () -> f folder program))
+
+let%fixture alone folder words =
+  let at = Filename.concat folder in
+  let code = Sys.command (Printf.sprintf "cd %s && %s" (Filename.quote folder) (Filename.quote_command fur ~stdout:(at "out") ~stderr:(at "err") words)) in
+  let read file = In_channel.with_open_bin (at file) In_channel.input_all in
+  (code, read "err", read "out")
+
+let%test_unit "a call comes out as the program itself does [budget 5s: starts programs]" =
+  in_a_folder (fun folder program ->
+      let call i words = Option.get (Fur_copies.call program ~folder ~output:(Filename.concat folder (Printf.sprintf "out%d" i)) words) in
+      let calls = [ [ "mlx"; "card.mlx" ]; [ "mlx"; "list.mlx" ]; [ "mlx"; "wrong.mlx" ]; [ "mlx"; "nowhere.mlx" ]; [ "islands"; "." ]; [ "what" ]; [ "mlx"; "card.mlx" ] ] in
+      (* all of them at once *)
+      let lines = List.mapi call calls in
+      List.iteri
+        (fun i (words, line) ->
+          let what = String.concat " " words in
+          let code, said, printed = alone folder words in
+          (match Fur_copies.ending (read_all line) with
+           | None -> Hunt_unit.check (what ^ " has an end") false
+           | Some ending -> Hunt_unit.check_eq what ~expected:(string_of_int code ^ said) ~got:(string_of_int ending.code ^ ending.said));
+          Hunt_unit.check (what ^ " prints the same") (In_channel.with_open_bin (Filename.concat folder (Printf.sprintf "out%d" i)) In_channel.input_all = printed))
+        (List.combine calls lines))
+
+let%test_unit "nothing is known of a call when there is no copy [budget 5s: starts programs]" =
+  let asked words = let program = Fur_copies.start words in Fun.protect ~finally:(fun () -> Fur_copies.close program) (fun () -> Option.bind (Fur_copies.call program ~folder:"/" [ "mlx"; "a" ]) (fun line -> Fur_copies.ending (read_all line))) in
+  Hunt_unit.check "it is not there" (asked [ "/no/such/program" ] = None);
+  Hunt_unit.check "it knows nothing of calls" (asked [ "/usr/bin/true" ] = None);
+  Hunt_unit.check "it says something of its own" (asked [ fur; "what" ] = None)
+
+let%test_unit "one that nobody wants any more does nothing afterwards [budget 5s: starts programs]" =
+  in_a_folder (fun folder program ->
+      let fifo = Filename.concat folder "slow.mlx" in
+      Unix.mkfifo fifo 0o600;
+      (* it reads, and nobody writes *)
+      let line = Option.get (Fur_copies.call program ~folder ~output:(Filename.concat folder "out") [ "mlx"; "slow.mlx" ]) in
+      Fur_copies.stop line "";
+      let line = Option.get (Fur_copies.call program ~folder [ "mlx"; "card.mlx" ]) in
+      Hunt_unit.check "and the next one is served" (Option.map (fun (e : Fur_copies.ending) -> e.code) (Fur_copies.ending (read_all line)) = Some 0))
+
+let () = exit (Hunt_unit.run ())
