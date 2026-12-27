@@ -1,7 +1,6 @@
 (* The program fur, started once and called often: each call has to come out as if it had been started for it. *)
 
 let fur = Unix.realpath "../../bin/fur.exe"
-let () = Sys.set_signal Sys.sigpipe Signal_ignore
 
 let read_all line =
   let text = Buffer.create 256 and piece = Bytes.create 4096 in

@@ -29,8 +29,7 @@ val words : unit -> string list
 type t
 
 val start : string list -> t
-(** The program and the words with which it comes to {!words}. It can be called at once. One that cannot be started, or never comes there, is no error: its calls have no {!ending}.
-    The signal SIGPIPE has to be ignored. *)
+(** The program and the words with which it comes to {!words}. It can be called at once. One that cannot be started, or never comes there, is no error: its calls have no {!ending}. *)
 
 val call : t -> folder:string -> ?settings:(string * string) list -> ?output:string -> string list -> Unix.file_descr option
 (** Something to read on what this gives means that there is news, and its end that the copy has ended. The folder and the file for what it prints are whole paths; without a file nobody

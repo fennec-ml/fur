@@ -108,7 +108,10 @@ let start words =
 let call t ~folder ?(settings = []) ?(output = "") words =
   let line = Unix.socket ~cloexec:true PF_UNIX SOCK_STREAM 0 in
   let text = String.concat "\000" (version :: folder :: output :: string_of_int (List.length settings) :: (List.map (fun (name, value) -> name ^ "=" ^ value) settings @ words)) in
+  (* one that ends just now is no reason for the caller to end *)
+  let before = Sys.signal Sys.sigpipe Signal_ignore in
   match
+    Fun.protect ~finally:(fun () -> Sys.set_signal Sys.sigpipe before) @@ fun () ->
     Unix.connect line (ADDR_UNIX t.address);
     write line (Printf.sprintf "%0*d%s" digits (String.length text) text)
   with
