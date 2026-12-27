@@ -58,4 +58,17 @@ let%test_unit "one that nobody wants any more does nothing afterwards [budget 5s
       let line = Option.get (Fur_copies.call program ~folder [ "mlx"; "card.mlx" ]) in
       Hunt_unit.check "and the next one is served" (Option.map (fun (e : Fur_copies.ending) -> e.code) (Fur_copies.ending (read_all line)) = Some 0))
 
+let%test_unit "it ends with the one that started it, and leaves nothing [budget 10s: waits until it has noticed]" =
+  Hunt_unit.with_files [] (fun folder ->
+      let folder = Unix.realpath folder in
+      (match Unix.fork () with
+       | 0 ->
+         Filename.set_temp_dir_name folder;
+         ignore (Fur_copies.start [ fur; "copies" ]);
+         Unix._exit 0
+       | pid -> ignore (Unix.waitpid [] pid));
+      let rec wait n = if Sys.readdir folder <> [||] && n > 0 then (Unix.sleepf 0.1; wait (n - 1)) in
+      wait 80;
+      Hunt_unit.check "nothing is left" (Sys.readdir folder = [||]))
+
 let () = exit (Hunt_unit.run ())

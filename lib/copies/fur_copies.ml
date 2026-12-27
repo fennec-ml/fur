@@ -2,6 +2,7 @@
    else knows: a zero and the code. *)
 
 let version = "1"
+let remove file = try Unix.unlink file with Unix.Unix_error _ -> ()
 
 let rec again f = try f () with Unix.Unix_error (EINTR, _, _) -> again f
 let write line text = let rec go from = if from < String.length text then go (from + again (fun () -> Unix.write_substring line text from (String.length text - from))) in go 0
@@ -42,8 +43,10 @@ let become line =
   | _ -> raise Gone
 
 let words () =
-  let parent = Unix.getppid () in
   let calls = Unix.dup ~cloexec:true Unix.stdin in
+  (* the caller has the other end of it as long as he is there, however he ends *)
+  let caller = Unix.dup ~cloexec:true Unix.stdout in
+  Unix.dup2 ~cloexec:false Unix.stderr Unix.stdout;
   let ended, ends = Unix.pipe ~cloexec:true () in
   Unix.set_nonblock ends;
   let on_end = Sys.signal Sys.sigchld (Signal_handle (fun _ -> try ignore (Unix.write_substring ends "." 0 1) with Unix.Unix_error _ -> ())) in
@@ -61,11 +64,13 @@ let words () =
       reap ()
   in
   let rec attend () =
-    (* it is asked for whether anybody is there, for a caller that was killed closes nothing *)
-    match Unix.select [ calls; ended ] [] [] 2. with
+    match Unix.select [ calls; ended; caller ] [] [] (-1.) with
     | exception Unix.Unix_error (EINTR, _, _) -> attend ()
     | ready, _, _ ->
-      if Unix.getppid () <> parent then Unix._exit 0;
+      if List.mem caller ready then begin
+        (match Unix.getsockname calls with ADDR_UNIX address -> remove address | ADDR_INET _ -> () | exception Unix.Unix_error _ -> ());
+        Unix._exit 0
+      end;
       if List.mem ended ready then (ignore (Unix.read ended (Bytes.create 64) 0 64); reap ());
       if List.mem calls ready then
         match Unix.accept ~cloexec:true calls with
@@ -76,7 +81,7 @@ let words () =
             Sys.set_signal Sys.sigchld on_end;
             Sys.set_signal Sys.sigpipe Signal_default;
             Hashtbl.iter (fun _ line -> Unix.close line) lines;
-            List.iter Unix.close [ calls; ended; ends ];
+            List.iter Unix.close [ calls; caller; ended; ends ];
             (* without a word of how it ended the caller knows that this was nothing *)
             (try become line with _ -> Unix.kill (Unix.getpid ()) Sys.sigkill; [])
           | pid -> Hashtbl.replace lines pid line; attend ())
@@ -87,10 +92,9 @@ let words () =
 
 (* ---- for the one who calls it ---- *)
 
-type t = { pid : int option; address : string }
+type t = { pid : int option; address : string; here : Unix.file_descr (* open as long as we are there *) }
 
 let count = ref 0
-let remove file = try Unix.unlink file with Unix.Unix_error _ -> ()
 
 (* The place where it is called is there before the program is: who calls meanwhile is heard when it has come up. When it is gone, so is the place. *)
 let start words =
@@ -100,13 +104,14 @@ let start words =
   remove address;
   let calls = Unix.socket ~cloexec:true PF_UNIX SOCK_STREAM 0 in
   let nothing = Unix.openfile "/dev/null" [ O_WRONLY; O_CLOEXEC ] 0 in
-  Fun.protect ~finally:(fun () -> List.iter Unix.close [ calls; nothing ]) @@ fun () ->
+  let there, here = Unix.pipe ~cloexec:true () in
+  Fun.protect ~finally:(fun () -> List.iter Unix.close [ calls; nothing; there ]) @@ fun () ->
   let run () =
     Unix.bind calls (ADDR_UNIX address);
     Unix.listen calls 128;
-    Unix.create_process (List.hd words) (Array.of_list words) calls nothing nothing
+    Unix.create_process (List.hd words) (Array.of_list words) calls there nothing
   in
-  { address; pid = (try Some (run ()) with Unix.Unix_error _ -> None) }
+  { address; here; pid = (try Some (run ()) with Unix.Unix_error _ -> None) }
 
 let call t ~folder ?(settings = []) ?(output = "") words =
   let line = Unix.socket ~cloexec:true PF_UNIX SOCK_STREAM 0 in
@@ -141,4 +146,5 @@ let stop line said =
 
 let close t =
   remove t.address;
+  Unix.close t.here;
   Option.iter (fun pid -> (try Unix.kill pid Sys.sigkill with Unix.Unix_error _ -> ()); ignore (try again (fun () -> Unix.waitpid [] pid) with Unix.Unix_error _ -> (0, WEXITED 0))) t.pid
