@@ -11,7 +11,9 @@ type page = unit -> (unit -> vnode)
 
 (* without a page the server answers there in a way of its own *)
 type route = { pattern : Matcher.t; name : string; page : page option; apart : bool; within : (string * page) list; asked : string option }
-type t = { base : string; fixed : string list; mutable routes : route list; not_found : page option;
+type t = { base : string; fixed : string list;
+           mutable latest : route list;  (* the last one first, for an app may have hundreds *)
+           mutable routes : route list;  (* the same, as they were declared, once somebody has asked *) not_found : page option;
            current : string signal; mutable cur_params : Matcher.params;
            search : (string * string) list signal;  (* the current URL's query, decoded *)
            (* set by [outlet] on every render: true when the current path matched no route (so the
@@ -20,7 +22,7 @@ type t = { base : string; fixed : string list; mutable routes : route list; not_
            mutable last_not_found : bool }
 
 let make ?(base = "") ?(fixed = []) ?not_found () =
-  { base; fixed; routes = []; not_found; current = signal "/"; cur_params = []; search = signal [];
+  { base; fixed; latest = []; routes = []; not_found; current = signal "/"; cur_params = []; search = signal [];
     last_not_found = false }
 
 (* The app of this render, so that a page need not name it. A server gives each render a copy of the router with its own path. The [Obj] is safe: only this module has
@@ -32,10 +34,15 @@ let current () : t =
   | Some o -> (Obj.obj o : t)
   | None -> failwith "Router: no active app (call activate)"
 
+(* Pages are rendered side by side, and two of them may do this at once: then both find the same. *)
+let routes t =
+  if t.routes = [] && t.latest <> [] then t.routes <- List.rev t.latest;
+  t.routes
+
 (* a per-request copy of the app router for a SERVER render: same routes, but its OWN path signal +
    params, so two concurrent requests to the same app never share (and corrupt) the current path. *)
 let clone_for_render (t : t) : t =
-  { t with current = signal "/"; cur_params = []; search = signal []; last_not_found = false }
+  { t with routes = routes t; current = signal "/"; cur_params = []; search = signal []; last_not_found = false }
 
 (* whether no route had the path: then the server answers with a 404 *)
 let rendered_not_found (t : t) : bool = t.last_not_found
@@ -49,25 +56,31 @@ let is_missing rel = Data.seed missing_key = Some rel
 (* A page says that what it should show does not exist. The outlet forgets it with the next render, so it has to be said in each. *)
 let mark_not_found () = (current ()).last_not_found <- true
 
-let page ?name ?(apart = false) ?(within = []) ?asked pattern p t =
-  t.routes <- t.routes @ [ { pattern = Matcher.of_string pattern; name = Option.value name ~default:pattern; page = Some p; apart; within; asked } ];
+let add route t =
+  let latest = route :: t.latest in
+  t.latest <- latest;
+  t.routes <- [];
   t
+
+let page ?name ?(apart = false) ?(within = []) ?asked pattern p t =
+  add { pattern = Matcher.of_string pattern; name = Option.value name ~default:pattern; page = Some p; apart; within; asked } t
 
 let with_page ?(within = []) pattern p t =
   let t = clone_for_render t in
-  t.routes <- { pattern = Matcher.of_string pattern; name = pattern; page = Some p; apart = false; within; asked = None } :: t.routes;
+  let first = { pattern = Matcher.of_string pattern; name = pattern; page = Some p; apart = false; within; asked = None } and others = routes t in
+  t.latest <- t.latest @ [ first ];
+  t.routes <- first :: others;
   t
 
 let not_found t = t.not_found
 
 let elsewhere pattern t =
-  t.routes <- t.routes @ [ { pattern = Matcher.of_string pattern; name = pattern; page = None; apart = false; within = []; asked = None } ];
-  t
+  add { pattern = Matcher.of_string pattern; name = pattern; page = None; apart = false; within = []; asked = None } t
 
 (* the first route that takes a relative path, and what stands in its holes *)
 let first t rel =
   let names = Path.split rel in
-  List.find_map (fun r -> Option.map (fun params -> (r, params)) (Matcher.read r.pattern names)) t.routes
+  List.find_map (fun r -> Option.map (fun params -> (r, params)) (Matcher.read r.pattern names)) (routes t)
 
 let route t rel = Option.bind (first t rel) (fun (r, params) -> Option.map (fun page -> (r, page, params)) r.page)
 
@@ -223,7 +236,7 @@ let set_params t params = t.cur_params <- params
 
 (* reverse routing: build the RELATIVE path for a named route + params *)
 let build t name args =
-  match List.find_opt (fun r -> r.name = name) t.routes with
+  match List.find_opt (fun r -> r.name = name) (routes t) with
   | None -> failwith ("router: unknown route " ^ name)
   | Some r -> Matcher.fill r.pattern args
 
@@ -274,11 +287,11 @@ let path t (CamlinternalFormatBasics.Format (fmt, _) : ('a, unit, string) format
       (Path.plain (String.sub s 0 path), String.sub s path (String.length s - path))
     in
     let path, query = written Path.encode in
-    let spread path = List.find_map (fun r -> Matcher.spread r.pattern path) t.routes in
+    let spread path = List.find_map (fun r -> Matcher.spread r.pattern path) (routes t) in
     let path =
       match spread path with
       | Some path -> path
-      | None when t.routes = [] -> path
+      | None when t.latest = [] -> path
       (* the value is one that no path can have, as ""; that is no mistake of the link, and no reason for the page to fail *)
       | None when Option.is_some (spread (fst (written (fun v -> if Path.is_name v then Path.encode v else "_")))) -> path
       | None -> failwith ("router: no route has the path " ^ path ^ " (Router.ext is for links out of the app)")
