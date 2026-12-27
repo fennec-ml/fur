@@ -39,6 +39,9 @@ val rfc822 : float -> string
 (** How long ago it was, by the calendar: ["today"], ["yesterday"], ["5 days ago"]. What is still to come is ["today"]. *)
 val ago : now:float -> float -> string
 
+(** How {!short}, {!long} and {!ago} are said, given in English: for a page in another language. *)
+val say : (string -> string) ref
+
 (** {1 From a text} *)
 
 (** ["2026-12-20"] at midnight, ["2026-12-20 14:05"] or ["2026-12-20T14:05:09Z"]. [None] for whatever no calendar has, as ["2026-02-29"]. *)

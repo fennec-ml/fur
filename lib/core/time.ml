@@ -50,8 +50,9 @@ let date t = let y, m, d = civil t in String.concat "-" [ padded 4 y; two m; two
 let clock t = let s = snd (split t) in two (s / 3600) ^ ":" ^ two (s / 60 mod 60)
 let clock_to_the_second t = clock t ^ ":" ^ two (snd (split t) mod 60)
 let datetime t = date t ^ " " ^ clock t
-let short t = let _, m, d = civil t in String.concat "" [ abbr month_names.(m - 1); " "; string_of_int d; ", "; clock t ]
-let long t = let y, m, d = civil t in String.concat "" [ month_names.(m - 1); " "; string_of_int d; ", "; string_of_int y ]
+let say = ref Fun.id
+let short t = let _, m, d = civil t in !say (String.concat "" [ abbr month_names.(m - 1); " "; string_of_int d; ", "; clock t ])
+let long t = let y, m, d = civil t in !say (String.concat "" [ month_names.(m - 1); " "; string_of_int d; ", "; string_of_int y ])
 
 let iso t = date t ^ "T" ^ clock_to_the_second t ^ "Z"
 
@@ -67,10 +68,17 @@ let%test "the calendar of an instant: date, clock, short, long, ISO, RFC 822" =
   && weekday t0 = 6 && date 0. = "1970-01-01" && rfc822 0. = "Thu, 01 Jan 1970 00:00:00 GMT"
 
 let ago ~now t =
-  match fst (split now) - fst (split t) with
+  !say
+  @@ match fst (split now) - fst (split t) with
   | n when n <= 0 -> "today"
   | 1 -> "yesterday"
   | n -> string_of_int n ^ " days ago"
+
+let%test "whoever has other words for a day says them, and what a program reads stays as it is" =
+  say := (fun english -> "<" ^ english ^ ">");
+  let said = [ short t0; long t0; ago ~now:t0 t0; date t0; iso t0; rfc822 t0 ] in
+  say := Fun.id;
+  said = [ "<Dec 20, 14:05>"; "<December 20, 2026>"; "<today>"; date t0; iso t0; rfc822 t0 ]
 
 let%test "ago counts calendar days, never a negative" =
   ago ~now:t0 t0 = "today" && ago ~now:t0 (t0 -. days 1) = "yesterday" && ago ~now:t0 (t0 -. days 5) = "5 days ago"
