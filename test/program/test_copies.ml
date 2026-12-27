@@ -42,6 +42,9 @@ let%test_unit "a call comes out as the program itself does [budget 5s: starts pr
 let%test_unit "nothing is known of a call when there is no copy [budget 5s: starts programs]" =
   let asked words = let program = Fur_copies.start words in Fun.protect ~finally:(fun () -> Fur_copies.close program) (fun () -> Option.bind (Fur_copies.call program ~folder:"/" [ "mlx"; "a" ]) (fun line -> Fur_copies.ending (read_all line))) in
   Hunt_unit.check "it is not there" (asked [ "/no/such/program" ] = None);
+  let temporary = Filename.get_temp_dir_name () in
+  Filename.set_temp_dir_name ("/tmp/" ^ String.make 120 'a');
+  Fun.protect ~finally:(fun () -> Filename.set_temp_dir_name temporary) (fun () -> Hunt_unit.check "there is no place to call it at" (asked [ fur; "copies" ] = None));
   Hunt_unit.check "it knows nothing of calls" (asked [ "/usr/bin/true" ] = None);
   Hunt_unit.check "it says something of its own" (asked [ fur; "what" ] = None)
 

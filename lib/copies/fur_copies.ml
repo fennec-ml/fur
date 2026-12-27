@@ -101,9 +101,12 @@ let start words =
   let calls = Unix.socket ~cloexec:true PF_UNIX SOCK_STREAM 0 in
   let nothing = Unix.openfile "/dev/null" [ O_WRONLY; O_CLOEXEC ] 0 in
   Fun.protect ~finally:(fun () -> List.iter Unix.close [ calls; nothing ]) @@ fun () ->
-  Unix.bind calls (ADDR_UNIX address);
-  Unix.listen calls 128;
-  { address; pid = (try Some (Unix.create_process (List.hd words) (Array.of_list words) calls nothing nothing) with Unix.Unix_error _ -> None) }
+  let run () =
+    Unix.bind calls (ADDR_UNIX address);
+    Unix.listen calls 128;
+    Unix.create_process (List.hd words) (Array.of_list words) calls nothing nothing
+  in
+  { address; pid = (try Some (run ()) with Unix.Unix_error _ -> None) }
 
 let call t ~folder ?(settings = []) ?(output = "") words =
   let line = Unix.socket ~cloexec:true PF_UNIX SOCK_STREAM 0 in
