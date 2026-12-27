@@ -7,25 +7,38 @@ let element id =
   | Some element -> element
   | None -> failwith ("the page has no element with the id " ^ id)
 
+(* what ends the page that was started last *)
+let running = ref []
+let until_the_next stop = running := stop :: !running
+
+let end_the_last ~into =
+  if !running <> [] then begin
+    List.iter (fun stop -> stop ()) !running;
+    running := [];
+    set (element into) "textContent" (text "")
+  end
+
 (* [router] knows the address by now, so the first render is the one of the server. *)
 let boot ~into view =
-  Fur_dom.hydrate (element into) view;
+  until_the_next (Fur_dom.hydrate_until (element into) view);
   Fur.Data.clear_seed ();
-  Fur_head.start ();
+  until_the_next (Fur_head.start ());
   Fur.flush_mounts ();
   set window "__fur_hydrated" (bool true)
 
 let start (mounts : Fur.Mount.t list) =
+  end_the_last ~into:"app";
   install_data ();
   Option.iter
     (fun (m : Fur.Mount.t) ->
       Fur.Router.activate m.router;
-      Fur_client_router.install m.router;
+      until_the_next (Fur_client_router.install m.router);
       boot ~into:"app" (m.root ()))
     (Fur.Mount.of_path mounts (Fur_client_router.pathname ()))
 
 (* It has no routes, but its components may ask for the address. *)
 let start_page ?base ~into view =
+  end_the_last ~into;
   install_data ();
   let router = Fur.Router.make ?base () in
   Fur.Router.activate router;

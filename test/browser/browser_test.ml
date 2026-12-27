@@ -77,6 +77,13 @@ let%browser "a layout within a layout stays from one of its pages to the next, a
   |> expect_text_is "#room" "pantry" |> expect_text_is "#knock" "2" |> back |> expect_text_is "#room" "hall" |> expect_text_is "#knock" "2"
   |> click "#to-other" |> expect_text_is "#room" "pantry" |> expect_text_is "h2" "ochre" |> expect_text_is "#knock" "0" |> expect_no_errors |> ignore
 
+let%browser "a page that is started again is drawn anew, once, and the one from before listens to nothing" = fun page ->
+  page |> goto "/" |> alive |> click "#more" |> expect_text_is "#count" "4" |> eval "document.querySelector('main').isOld = true; dispatchEvent(new Event('start-again'))"
+  |> expect_js "!document.querySelector('main').isOld && document.querySelectorAll('main').length === 1 && document.querySelectorAll('title').length === 1"
+  |> expect_text_is "#count" "3" |> click "#more" |> expect_text_is "#count" "4" |> press "body" "g" |> expect_text_is "#pressed" "g"
+  |> eval "window.entries = history.length" |> click "#to-ada" |> expect_text_is "h1" "ada" |> expect_js "history.length === window.entries + 1"
+  |> back |> expect_text_is "#count" "3" |> expect_js "document.title === 'The den'" |> expect_no_errors |> ignore
+
 let%browser "nobody at an address" = fun page ->
   page |> goto "/foxes/nobody" |> expect_text_is "#missing" "nobody is here" |> alive |> expect_text_is "#missing" "nobody is here" |> ignore
 

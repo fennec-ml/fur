@@ -1,5 +1,8 @@
 (** What the bundle of an app calls: the browser takes over the page that the server has rendered. What is there stays there, and from then
-    on it lives. When it is done, [window.__fur_hydrated] is [true], for tests that have to wait for it. *)
+    on it lives. When it is done, [window.__fur_hydrated] is [true], for tests that have to wait for it.
+
+    Called once more, it ends the page that it has started before, with everything that this one listens to, and draws the new one in its place:
+    that is how a page takes over code that has just changed. Signals of modules stay as they are, and those of components begin anew. *)
 
 (** [start mounts] takes the app of these whose base the address is below. Links within it are followed without loading a page. *)
 val start : Fur.Mount.t list -> unit

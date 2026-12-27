@@ -48,4 +48,5 @@ end
 
 module Page = Fur.Reconcile (Document)
 
-let hydrate = Page.mount_root
+let hydrate container view = ignore (Page.mount_root_disposable container view : unit -> unit)
+let hydrate_until = Page.mount_root_disposable

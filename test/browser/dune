@@ -14,7 +14,7 @@
  (names app islands)
  (modules app islands)
  (modes js)
- (libraries den fur fur.client))
+ (libraries den fur fur.client fur.platform.browser))
 
 (library
  (name browser_tests)

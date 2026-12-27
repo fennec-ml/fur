@@ -33,9 +33,7 @@ let start () =
     ignore (call head "appendChild" [| element |]);
     Fur_platform.Table.set there_now key element
   in
-  (* as long as the page is there *)
-  let (_stop : unit -> unit) =
-    Fur.watch (fun () ->
+  Fur.watch (fun () ->
         let languages, tags = List.partition (function Head.Lang _ -> true | _ -> false) (Head.resolve (Fur.get (Head.sources ()))) in
         (match (languages, language) with
         | Lang l :: _, _ | _, Some l -> set_attribute html "lang" l
@@ -45,5 +43,3 @@ let start () =
         let gone = ref [] in
         Fur_platform.Table.iter (fun key element -> if not (List.mem_assoc key tags) then gone := (key, element) :: !gone) there_now;
         List.iter (fun (key, element) -> ignore (call element "remove" [||]); Fur_platform.Table.remove there_now key) !gone)
-  in
-  ()

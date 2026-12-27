@@ -22,6 +22,6 @@ let follow router click =
 
 let install router =
   Fur.Router.set_path router (address ());
-  let (_stop : unit -> unit) = listen window "popstate" (fun _ -> Fur.sync_path (address ())) in
-  let (_stop : unit -> unit) = listen document "click" (follow router) in
-  ()
+  let back = listen window "popstate" (fun _ -> Fur.sync_path (address ())) in
+  let click = listen document "click" (follow router) in
+  fun () -> back (); click ()
