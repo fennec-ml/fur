@@ -23,8 +23,11 @@ val scoped : scope:string -> string -> string
     [.card], or one element, [p]. Programs for mail read no stylesheet. *)
 val inline : string -> (string * string) list
 
-(** Writes a module with [css], the styles of all [.mlx] below these folders, and [inline], for {!Fur_email.install}. The custom
+(** A module with [css], the styles of these files, each with what it says, and [inline], for {!Fur_email.install}. The custom
     properties that the [:root] of the stylesheet [tokens] has are put in there, because programs for mail know no [var()].
 
     A file of which [in_pages] says no is only drawn for mails: its styles are in [inline] alone. [check] gets each style as it is in its file, everything else blank: what it finds in a line is in that line of the file. *)
+val module_text : ?check:(file:string -> string -> unit) -> ?in_pages:(string -> bool) -> ?tokens:string -> (string * string) list -> string
+
+(** Writes it, for all [.mlx] below these folders. Here [tokens] is the file of the stylesheet. *)
 val write : ?check:(file:string -> string -> unit) -> ?in_pages:(string -> bool) -> ?tokens:string -> into:string -> string list -> unit

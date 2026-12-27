@@ -198,29 +198,25 @@ let rec resolved properties css =
 
 (* ---- the module ---- *)
 
-let write ?(check = fun ~file:_ _ -> ()) ?(in_pages = fun _ -> true) ?tokens ~into folders =
-  let properties = match tokens with Some sheet -> properties (Files.read sheet) | None -> [] in
-  let sheets =
-    List.concat_map
-      (fun folder ->
-        List.filter_map
-          (fun file ->
-            let file = Filename.concat folder file in
-            let source = Files.read file in
-            match in_source source with
-            | [] -> None
-            | styles ->
-              List.iter (fun (at, css) -> check ~file (String.map (function '\n' -> '\n' | _ -> ' ') (String.sub source 0 at) ^ css)) styles;
-              let styles = List.map snd styles in
-              Some (in_pages file, scope styles, String.concat "\n" styles))
-          (Files.mlx folder))
-      folders
+let module_text ?(check = fun ~file:_ _ -> ()) ?(in_pages = fun _ -> true) ?tokens files =
+  let properties = Option.fold ~none:[] ~some:properties tokens in
+  let sheet (file, source) =
+    match in_source source with
+    | [] -> None
+    | styles ->
+      List.iter (fun (at, css) -> check ~file (String.map (function '\n' -> '\n' | _ -> ' ') (String.sub source 0 at) ^ css)) styles;
+      let styles = List.map snd styles in
+      Some (in_pages file, scope styles, String.concat "\n" styles)
   in
+  let sheets = List.filter_map sheet files in
   let rules (_, scope, css) = List.map (fun (selector, body) -> Printf.sprintf "  (%S, %S, %S);\n" scope selector (resolved properties body)) (inline css) in
-  Files.write into
-    (Printf.sprintf "(* The styles of the components. *)\nlet css = {furcss|%s|furcss}\n\nlet inline = [\n%s]\n"
-       (String.concat "\n" (List.filter_map (fun (in_pages, scope, css) -> if in_pages then Some (scoped ~scope css) else None) sheets))
-       (String.concat "" (List.concat_map rules sheets)))
+  Printf.sprintf "(* The styles of the components. *)\nlet css = {furcss|%s|furcss}\n\nlet inline = [\n%s]\n"
+    (String.concat "\n" (List.filter_map (fun (in_pages, scope, css) -> if in_pages then Some (scoped ~scope css) else None) sheets))
+    (String.concat "" (List.concat_map rules sheets))
+
+let write ?check ?in_pages ?tokens ~into folders =
+  let of_folder folder = List.map (fun file -> let file = Filename.concat folder file in (file, Files.read file)) (Files.mlx folder) in
+  Files.write into (module_text ?check ?in_pages ?tokens:(Option.map Files.read tokens) (List.concat_map of_folder folders))
 
 let%test "the module of an app's styles" =
   Hunt_unit.with_files
