@@ -71,4 +71,22 @@ let%test_unit "it ends with the one that started it, and leaves nothing [budget 
       wait 80;
       Hunt_unit.check "nothing is left" (Sys.readdir folder = [||]))
 
-let () = exit (Hunt_unit.run ())
+(* A program of our own, for fur learns nothing: each copy says what is known and adds its word. *)
+let learns () =
+  let known = ref "" in
+  let news, tell = Unix.pipe ~cloexec:true () in
+  let take () = let piece = Bytes.create 64 in known := !known ^ Bytes.sub_string piece 0 (Unix.read news piece 0 64) in
+  let words = Fur_copies.words ~also:(news, take) () in
+  prerr_string !known;
+  let said = String.concat " " words ^ "." in
+  ignore (Unix.write_substring tell said 0 (String.length said));
+  exit 0
+
+let%test_unit "what a copy has found out the later ones know [budget 2s: starts programs]" =
+  let program = Fur_copies.start [ Unix.realpath Sys.executable_name; "learns" ] in
+  Fun.protect ~finally:(fun () -> Fur_copies.close program) @@ fun () ->
+  let call word = Option.map (fun (e : Fur_copies.ending) -> e.said) (Fur_copies.ending (read_all (Option.get (Fur_copies.call program ~folder:"/" [ word ])))) in
+  let heard = List.map call [ "a"; "b"; "c" ] in
+  Hunt_unit.check "each has what was said before it" (heard = [ Some ""; Some "a."; Some "a.b." ])
+
+let () = if Array.to_list Sys.argv |> List.tl = [ "learns" ] then learns () else exit (Hunt_unit.run ())

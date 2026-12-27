@@ -42,7 +42,7 @@ let become line =
     words
   | _ -> raise Gone
 
-let words () =
+let words ?also () =
   let calls = Unix.dup ~cloexec:true Unix.stdin in
   (* the caller has the other end of it as long as he is there, however he ends *)
   let caller = Unix.dup ~cloexec:true Unix.stdout in
@@ -64,7 +64,7 @@ let words () =
       reap ()
   in
   let rec attend () =
-    match Unix.select [ calls; ended; caller ] [] [] (-1.) with
+    match Unix.select (calls :: ended :: caller :: Option.fold ~none:[] ~some:(fun (news, _) -> [ news ]) also) [] [] (-1.) with
     | exception Unix.Unix_error (EINTR, _, _) -> attend ()
     | ready, _, _ ->
       if List.mem caller ready then begin
@@ -72,6 +72,8 @@ let words () =
         Unix._exit 0
       end;
       if List.mem ended ready then (ignore (Unix.read ended (Bytes.create 64) 0 64); reap ());
+      (* before the next copy is made, for that one is to have it *)
+      Option.iter (fun (news, take) -> if List.mem news ready then take ()) also;
       if List.mem calls ready then
         match Unix.accept ~cloexec:true calls with
         | exception Unix.Unix_error _ -> attend ()

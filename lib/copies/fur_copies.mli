@@ -20,9 +20,12 @@
 
 (** {1 In the program} *)
 
-val words : unit -> string list
+val words : ?also:Unix.file_descr * (unit -> unit) -> unit -> string list
 (** Comes back in the copies alone, once in each, with the words of its call. It stands in the folder of the call and has its environment, what it prints goes where the caller wants it, and what it says on stderr goes to the caller.
-    The program itself ends with the one that started it. To be called before there is a second thread or domain, and with nothing in the buffers of stdout. *)
+    The program itself ends with the one that started it. To be called before there is a second thread or domain, and with nothing in the buffers of stdout.
+
+    What a copy does is gone with it. When it has found something that all later ones could use, it can write so into a pipe that the program made before: with [also:(ear, take)] the program calls [take] whenever there is
+    something to read from [ear], before it makes the next copy. *)
 
 (** {1 For the one who calls it} *)
 
