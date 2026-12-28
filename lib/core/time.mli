@@ -27,6 +27,9 @@ val datetime : float -> string
 (** ["Dec 20, 14:05"] *)
 val short : float -> string
 
+(** ["December 20"], for what comes back each year: a birthday, a season. *)
+val month_day : float -> string
+
 (** ["December 20, 2026"] *)
 val long : float -> string
 
@@ -39,7 +42,7 @@ val rfc822 : float -> string
 (** How long ago it was, by the calendar: ["today"], ["yesterday"], ["5 days ago"]. What is still to come is ["today"]. *)
 val ago : now:float -> float -> string
 
-(** How {!short}, {!long} and {!ago} are said, given in English: for a page in another language. *)
+(** How {!short}, {!month_day}, {!long} and {!ago} are said, given in English: for a page in another language. *)
 val say : (string -> string) ref
 
 (** {1 From a text} *)

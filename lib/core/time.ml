@@ -52,6 +52,7 @@ let clock_to_the_second t = clock t ^ ":" ^ two (snd (split t) mod 60)
 let datetime t = date t ^ " " ^ clock t
 let say = ref Fun.id
 let short t = let _, m, d = civil t in !say (String.concat "" [ abbr month_names.(m - 1); " "; string_of_int d; ", "; clock t ])
+let month_day t = let _, m, d = civil t in !say (String.concat "" [ month_names.(m - 1); " "; string_of_int d ])
 let long t = let y, m, d = civil t in !say (String.concat "" [ month_names.(m - 1); " "; string_of_int d; ", "; string_of_int y ])
 
 let iso t = date t ^ "T" ^ clock_to_the_second t ^ "Z"
@@ -64,7 +65,7 @@ let%fixture t0 = 1_797_775_509. (* 2026-12-20 14:05:09 UTC, a Sunday *)
 
 let%test "the calendar of an instant: date, clock, short, long, ISO, RFC 822" =
   date t0 = "2026-12-20" && clock t0 = "14:05" && datetime t0 = "2026-12-20 14:05" && short t0 = "Dec 20, 14:05"
-  && long t0 = "December 20, 2026" && iso t0 = "2026-12-20T14:05:09Z" && rfc822 t0 = "Sun, 20 Dec 2026 14:05:09 GMT"
+  && month_day t0 = "December 20" && long t0 = "December 20, 2026" && iso t0 = "2026-12-20T14:05:09Z" && rfc822 t0 = "Sun, 20 Dec 2026 14:05:09 GMT"
   && weekday t0 = 6 && date 0. = "1970-01-01" && rfc822 0. = "Thu, 01 Jan 1970 00:00:00 GMT"
 
 let ago ~now t =
@@ -76,9 +77,9 @@ let ago ~now t =
 
 let%test "whoever has other words for a day says them, and what a program reads stays as it is" =
   say := (fun english -> "<" ^ english ^ ">");
-  let said = [ short t0; long t0; ago ~now:t0 t0; date t0; iso t0; rfc822 t0 ] in
+  let said = [ short t0; month_day t0; long t0; ago ~now:t0 t0; date t0; iso t0; rfc822 t0 ] in
   say := Fun.id;
-  said = [ "<Dec 20, 14:05>"; "<December 20, 2026>"; "<today>"; date t0; iso t0; rfc822 t0 ]
+  said = [ "<Dec 20, 14:05>"; "<December 20>"; "<December 20, 2026>"; "<today>"; date t0; iso t0; rfc822 t0 ]
 
 let%test "ago counts calendar days, never a negative" =
   ago ~now:t0 t0 = "today" && ago ~now:t0 (t0 -. days 1) = "yesterday" && ago ~now:t0 (t0 -. days 5) = "5 days ago"
