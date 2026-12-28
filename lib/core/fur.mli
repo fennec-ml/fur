@@ -519,6 +519,16 @@ module Router : sig
   val relativize : string -> string -> string
   val absolutize : string -> string -> string
 
+  (** {2 Addresses in several languages}
+
+      A page may be at [/about-us] and at [/ueber-uns]. Its pattern is one of them, and so are {!param} and {!current_path}: [read] makes that of a path
+      as it was asked for, and [write] what a link says. Both get a whole plain path without its query, and leave one that is not theirs as it is. The
+      server and the browser each set it once, at their start. *)
+
+  type spelling = { read : string -> string; write : string -> string }
+
+  val spelling : spelling ref
+
   (** {2 The one of this render} *)
 
   val current : unit -> t

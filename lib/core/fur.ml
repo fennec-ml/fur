@@ -35,7 +35,7 @@ let param = Router.param
 let param_or = Router.param_or
 let query_params () = Router.query_params (Router.current ())
 let query name = List.assoc_opt name (query_params ())
-let pathname () = let r = Router.current () in Router.absolutize (Router.base r) (Router.current_path r)
+let pathname () = Router.pathname (Router.current ())
 let navigate = Router.navigate
 let sync_path = Router.sync_path
 let outlet ?within () = Router.outlet ?within (Router.current ())

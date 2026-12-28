@@ -21,6 +21,11 @@ type t = { base : string; fixed : string list;
               rendering to return a 404 status for an unmatched page. *)
            mutable last_not_found : bool }
 
+(* One page may have another address in each language. Its pattern has one all the same: what stands in the address bar becomes that before anything here sees it, and
+   every link that is made here goes the other way. *)
+type spelling = { read : string -> string; write : string -> string }
+let spelling = ref { read = (fun path -> path); write = (fun path -> path) }
+
 let make ?(base = "") ?(fixed = []) ?not_found () =
   { base; fixed; latest = []; routes = []; not_found; current = signal "/"; cur_params = []; search = signal [];
     last_not_found = false }
@@ -130,7 +135,7 @@ let handles (t : t) (href : string) : bool =
   in
   (* with two slashes at its beginning it names another host *)
   let of_this_host = String.starts_with ~prefix:"/" cut && not (String.starts_with ~prefix:"//" cut) in
-  let path = Path.plain cut in
+  let path = !spelling.read (Path.plain cut) in
   let query =
     let behind = String.length cut in
     if behind < String.length href && href.[behind] = '?' then
@@ -211,7 +216,7 @@ let set_path t abs =
     | None -> (abs, "")
     | Some i -> (String.sub abs 0 i, String.sub abs (i + 1) (String.length abs - i - 1))
   in
-  set t.current (relativize t.base (Path.plain path));
+  set t.current (relativize t.base (!spelling.read (Path.plain path)));
   set t.search (parse_query q)
 
 (* per-request Router isolation: the SSR driver activates a per-request CLONE of the app router (its own
@@ -249,7 +254,7 @@ let%test_unit "reverse build" =
     ~expected:"/products/7" ~got:(build t "product" [("id","7")])
 
 (* absolute (base-prefixed) href for a named route *)
-let href t name args = absolutize t.base (build t name args)
+let href t name args = !spelling.write (absolutize t.base (build t name args))
 
 let%test_unit "href base-prefixed" =
   let dummy _ = fun () -> Markup.text "" in
@@ -259,7 +264,10 @@ let%test_unit "href base-prefixed" =
   Hunt_unit.check_eq "href base-prefixed"
     ~expected:"/shop/products/7" ~got:(href t "product" [("id","7")])
 
-let at base pattern args = absolutize base Matcher.(fill (of_string pattern) args)
+let at base pattern args = !spelling.write (absolutize base Matcher.(fill (of_string pattern) args))
+
+(* the address of the page that is shown, as its links say it *)
+let pathname t = !spelling.write (absolutize t.base (get t.current))
 
 (* What Printf makes of a format, with each hole through [hole]: of its result nobody can tell any more whether a slash is
    one of the format or belongs to a name that was put in. *)
@@ -296,7 +304,7 @@ let path t (CamlinternalFormatBasics.Format (fmt, _) : ('a, unit, string) format
       | None when Option.is_some (spread (fst (written (fun v -> if Path.is_name v then Path.encode v else "_")))) -> path
       | None -> failwith ("router: no route has the path " ^ path ^ " (Router.ext is for links out of the app)")
     in
-    absolutize t.base path ^ query
+    !spelling.write (absolutize t.base path) ^ query
   in
   CamlinternalFormat.make_printf link End_of_acc fmt
 
@@ -308,6 +316,15 @@ let%test_unit "typed path" =
   activate t;
   Hunt_unit.check_eq "typed path"
     ~expected:"/shop/products/7" ~got:(path t "/products/%d" 7)
+
+let%test "an address that is written in another way is the same page, and its links are written so too" =
+  let blank () () = Markup.text "" in
+  let swap a b path = String.concat "/" (List.map (fun name -> if name = a then b else name) (String.split_on_char '/' path)) in
+  Leaving.with_ref spelling { read = swap "dachse" "badgers"; write = swap "badgers" "dachse" } @@ fun () ->
+  let t = make ~base:"/zoo" () |> page ~name:"one" "/badgers/:id" blank in
+  set_path t "/zoo/dachse/7?x=badgers";
+  peek t.current = "/badgers/7" && pathname t = "/zoo/dachse/7" && handles t "/zoo/dachse/8#top" && path t "/badgers/%d?of=badgers" 9 = "/zoo/dachse/9?of=badgers"
+  && href t "one" [ ("id", "3") ] = "/zoo/dachse/3" && at "/zoo" "/badgers/:id" [ ("id", "4") ] = "/zoo/dachse/4"
 
 let ext fmt = Printf.sprintf fmt
 
