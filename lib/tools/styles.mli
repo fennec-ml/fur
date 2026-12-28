@@ -31,11 +31,11 @@ val is_island : string -> bool
 (** A module with [css], the styles of these files, each with what it says, and [inline], for {!Fur_email.install}. The custom
     properties that the [:root] of the stylesheet [tokens] has are put in there, because programs for mail know no [var()].
 
-    In [css] stands what belongs to which component, as comments, by which {!Fur.Doc.around} finds the styles of one page. Those of a file of which [on_every] says yes,
-    as the document around the pages, are on all of them.
+    In [css] stands what belongs to which component, as comments, by which {!Fur.Doc.around} finds the styles of one page. Those of a document,
+    which is around the pages and shows [Doc.styles], are on all of them.
 
     A file of which [in_pages] says no is only drawn for mails: its styles are in [inline] alone. [check] gets each style as it is in its file, everything else blank: what it finds in a line is in that line of the file. *)
-val module_text : ?check:(file:string -> string -> unit) -> ?in_pages:(string -> bool) -> ?on_every:(string -> bool) -> ?tokens:string -> (string * string) list -> string
+val module_text : ?check:(file:string -> string -> unit) -> ?in_pages:(string -> bool) -> ?tokens:string -> (string * string) list -> string
 
 (** Writes it, for all [.mlx] below these folders. Here [tokens] is the file of the stylesheet. *)
-val write : ?check:(file:string -> string -> unit) -> ?in_pages:(string -> bool) -> ?on_every:(string -> bool) -> ?tokens:string -> into:string -> string list -> unit
+val write : ?check:(file:string -> string -> unit) -> ?in_pages:(string -> bool) -> ?tokens:string -> into:string -> string list -> unit
