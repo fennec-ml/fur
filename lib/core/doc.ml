@@ -5,8 +5,9 @@ open Markup
 type ctx = { head : string; lang : string; data : string; body : string; styles : string; script : string }
 
 (* What the components have said while [body] was rendered, so it is called after that and in the same context. A page that boots
-   nothing by itself boots the islands on it, if it has any. *)
+   nothing by itself boots the islands on it, if it has any, and what it can show is known: it has the styles of that alone. *)
 let around ?(head = "") ?(styles = "") ?(script = "") body =
+  let styles = if script = "" then Sheets.of_page styles body else styles in
   let script = if script = "" && Island.used () then Island.script else script in
   { head = Head.to_ssr () ^ head; lang = Option.value (Head.resolved_lang ()) ~default:""; body; styles; script;
     data = (if script = "" then "" else Data.to_script ()) }

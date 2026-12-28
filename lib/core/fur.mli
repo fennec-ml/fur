@@ -677,7 +677,8 @@ module Doc : sig
   val styles : ctx -> vnode
 
   (** What components that have just been rendered have said, with their HTML. Call it in the same {!Data.with_context}. [head] comes
-      behind theirs, and [styles] is CSS. *)
+      behind theirs, and [styles] is CSS. If that is what [fur styles] has made, a page without a [script] has only the styles of what stands on it and of what its
+      islands can show. *)
   val around : ?head:string -> ?styles:string -> ?script:string -> string -> ctx
 end
 

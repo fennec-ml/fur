@@ -4,6 +4,11 @@ let find_from text from part =
   let rec go i = if i + n > last then None else if at 0 i then Some i else go (i + 1) in
   go from
 
+let next_that_is_not is text from =
+  let n = String.length text in
+  let rec go i = if i < n && is text.[i] then go (i + 1) else i in
+  go from
+
 let is_blank c = c = ' ' || c = '\n' || c = '\t' || c = '\r'
 let slice text from until = String.sub text from (until - from)
 
@@ -198,7 +203,47 @@ let rec resolved properties css =
 
 (* ---- the module ---- *)
 
-let module_text ?(check = fun ~file:_ _ -> ()) ?(in_pages = fun _ -> true) ?tokens files =
+(* The names with a capital in a source: whatever component it shows is among them *)
+let mentioned source =
+  let n = String.length source and found = Hashtbl.create 32 in
+  let is_part = function 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' | '\'' -> true | _ -> false in
+  let rec go i =
+    if i < n then
+      if not (is_part source.[i]) then go (i + 1)
+      else
+        let stop = next_that_is_not is_part source i in
+        (match source.[i] with 'A' .. 'Z' -> Hashtbl.replace found (slice source i stop) () | _ -> ());
+        go stop
+  in
+  go 0;
+  List.sort compare (Hashtbl.fold (fun name () names -> name :: names) found [])
+
+let%test "the names that a file mentions" = mentioned "let a = <Card x=(Fur.get b) />, Card.make' oN" = [ "Card"; "Fur" ]
+
+let is_island source = find_from source 0 "Island.v " <> None || find_from source 0 "Island.plain " <> None
+let module_name file = String.capitalize_ascii (Filename.remove_extension (Filename.basename file))
+
+(* Each island with the scopes of all that it can show: of itself, of the components that it mentions, and of theirs *)
+let islands files =
+  let known = Hashtbl.create 256 in
+  List.iter (fun (file, source) -> Hashtbl.add known (module_name file) source) files;
+  let reached source =
+    let seen = Hashtbl.create 32 and scopes = ref [] in
+    let rec look source =
+      (match in_source source with [] -> () | styles -> scopes := scope (List.map snd styles) :: !scopes);
+      List.iter (fun name -> if Hashtbl.mem known name && not (Hashtbl.mem seen name) then (Hashtbl.replace seen name (); List.iter look (Hashtbl.find_all known name))) (mentioned source)
+    in
+    look source;
+    List.sort_uniq compare !scopes
+  in
+  List.filter_map (fun (file, source) -> match if is_island source then reached source else [] with [] -> None | scopes -> Some (Filename.remove_extension (Filename.basename file), scopes)) files
+
+let%test "an island comes with the styles of all that it can show" =
+  let styled css more = Printf.sprintf "%s\n[%%%%style {|%s|}]" more css in
+  islands [ ("c/oracle.mlx", styled ".o{}" "let island = Island.v __FILE__ codec make <Card />"); ("c/card.mlx", styled ".c{}" "<Mark />"); ("c/mark.mlx", "<Card />"); ("c/other.mlx", styled ".x{}" "") ]
+  = [ ("oracle", List.sort compare [ scope [ ".o{}" ]; scope [ ".c{}" ] ]) ]
+
+let module_text ?(check = fun ~file:_ _ -> ()) ?(in_pages = fun _ -> true) ?(on_every = fun _ -> false) ?tokens files =
   let properties = Option.fold ~none:[] ~some:properties tokens in
   let sheet (file, source) =
     match in_source source with
@@ -206,17 +251,24 @@ let module_text ?(check = fun ~file:_ _ -> ()) ?(in_pages = fun _ -> true) ?toke
     | styles ->
       List.iter (fun (at, css) -> check ~file (String.map (function '\n' -> '\n' | _ -> ' ') (String.sub source 0 at) ^ css)) styles;
       let styles = List.map snd styles in
-      Some (in_pages file, scope styles, String.concat "\n" styles)
+      Some (file, scope styles, String.concat "\n" styles)
   in
   let sheets = List.filter_map sheet files in
+  let on_every, others = List.partition (fun (file, _, _) -> on_every file) (List.filter (fun (file, _, _) -> in_pages file) sheets) in
+  let island (name, scopes) = Printf.sprintf "/*~%s*/" (String.concat " " (name :: scopes)) in
+  let pages =
+    List.map (fun (_, scope, css) -> scoped ~scope css) on_every
+    @ (if others = [] then [] else List.map island (islands files))
+    @ List.map (fun (_, scope, css) -> Printf.sprintf "/*~%s*/%s" scope (scoped ~scope css)) others
+  in
   let rules (_, scope, css) = List.map (fun (selector, body) -> Printf.sprintf "  (%S, %S, %S);\n" scope selector (resolved properties body)) (inline css) in
   Printf.sprintf "(* The styles of the components. *)\nlet css = {furcss|%s|furcss}\n\nlet inline = [\n%s]\n"
-    (String.concat "\n" (List.filter_map (fun (in_pages, scope, css) -> if in_pages then Some (scoped ~scope css) else None) sheets))
+    (String.concat "\n" pages)
     (String.concat "" (List.concat_map rules sheets))
 
-let write ?check ?in_pages ?tokens ~into folders =
+let write ?check ?in_pages ?on_every ?tokens ~into folders =
   let of_folder folder = List.map (fun file -> let file = Filename.concat folder file in (file, Files.read file)) (Files.mlx folder) in
-  Files.write into (module_text ?check ?in_pages ?tokens:(Option.map Files.read tokens) (List.concat_map of_folder folders))
+  Files.write into (module_text ?check ?in_pages ?on_every ?tokens:(Option.map Files.read tokens) (List.concat_map of_folder folders))
 
 let%test "the module of an app's styles" =
   Hunt_unit.with_files
