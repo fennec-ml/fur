@@ -17,6 +17,8 @@ let local_get _ = None
 let local_set _ _ = ()
 let local_remove _ = ()
 let push_state _ = ()
+let replace_state _ = ()
+let matches (_ : string) = false
 let schedule f = f ()
 
 type 'a own = 'a Domain.DLS.key
@@ -78,3 +80,5 @@ let rect (_ : string) = None
 let viewport () = (0., 0.)
 let clipboard_write (_ : string) (_ : bool -> unit) = ()
 let save_image (_ : string) (_ : string) = ()
+let can_share () = false
+let share_image (_ : string) (_ : string) = ()

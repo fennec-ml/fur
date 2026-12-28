@@ -30,6 +30,11 @@ val event_chord : unit -> bool
 
 val location_assign : string -> unit
 val push_state : string -> unit
+val replace_state : string -> unit
+
+(** Whether a media query of CSS is true now. *)
+val matches : string -> bool
+
 val local_get : string -> string option
 val local_set : string -> string -> unit
 val local_remove : string -> unit
@@ -52,6 +57,12 @@ val clipboard_write : string -> (bool -> unit) -> unit
 
 (** Downloads what an [img] shows as a PNG with this name. *)
 val save_image : string -> string -> unit
+
+(** Whether this browser can hand a picture to another program. *)
+val can_share : unit -> bool
+
+(** Hands what an [img] shows, as a PNG with this name, to the program that the visitor picks. *)
+val share_image : string -> string -> unit
 
 (** {1 Time} *)
 

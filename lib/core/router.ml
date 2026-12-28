@@ -340,6 +340,9 @@ let navigate abs =
   if !is_browser && not (handles (current ()) abs) then Platform.location_assign abs
   else (Platform.push_state abs; sync_path abs)
 
+(* the same page, by another address. What cannot be reached by going back is no page of its own *)
+let readdress abs = Platform.replace_state abs; sync_path abs
+
 let rec behind layout = function [] -> None | (name, _) :: rest -> if name = layout then Some rest else behind layout rest
 
 (* What is shown in the outlet of a layout, [""] for the outermost one: the next layout of the page, and in the last one the page. Each is known by its part of

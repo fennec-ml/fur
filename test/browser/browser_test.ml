@@ -91,7 +91,20 @@ let%browser "what is added to a drawing is drawn" = fun page ->
   page |> goto "/chart" |> alive |> click "#bar"
   |> expect_js "[...document.querySelectorAll('rect')].map(r => r.getBoundingClientRect().height).join() === '10,30,50'" |> ignore
 
+let%browser "a page says in its address what it shows, and there is nothing to go back to" = fun page ->
+  page |> goto "/" |> alive |> eval "window.entries = history.length" |> click "#readdress" |> expect_url_is "/?from=here" |> expect_text_is "#where" "/ from here"
+  |> expect_js "history.length === window.entries" |> expect_no_errors |> ignore
+
+let%browser "a picture is handed to whom the visitor picks, where a browser can do that" = fun page ->
+  let share = before_load "navigator.canShare = what => what.files.length === 1; navigator.share = what => { window.shared = what.files[0]; return Promise.reject('no, thanks') }" in
+  page |> before_load "navigator.canShare = undefined" |> goto "/" |> alive |> click "#share" |> expect_text_is "#copied" "nowhere to share"
+  |> share |> goto "/" |> alive |> click "#share" |> wait_for "window.shared && shared.name === 'dot.png' && shared.type === 'image/png' && shared.size > 50" |> expect_no_errors |> ignore
+
+let%browser "how wide the page is, as its styles would ask" = fun page ->
+  page |> resize 400 700 |> goto "/" |> alive |> click "#narrow" |> expect_text_is "#copied" "narrow" |> resize 900 700 |> click "#narrow" |> expect_text_is "#copied" "wide" |> ignore
+
 let%browser "a page that is still, but for its islands" = fun page ->
-  page |> goto "/paper" |> alive |> click ".greeter button >> text=Ada" |> click "text=Bo" |> click "text=Bo"
+  page |> goto "/paper?from=a" |> alive |> expect_attr ".greeter" "title" "/papera" |> click ".greeter button >> text=Ada" |> click "text=Bo" |> click "text=Bo"
+  |> expect_js ~descr:"an island knows the address" "[...document.querySelectorAll('.greeter')].every(p => p.title === '/papera')"
   |> expect_texts ".greeter output" [ "1"; "0"; "2" ]
   |> expect_js "document.querySelectorAll('script[src]').length === 1" |> ignore

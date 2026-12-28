@@ -145,6 +145,15 @@ module Browser : sig
 
   (** [save_image "#card img" "card.png"] downloads what an [img] shows. *)
   val save_image : string -> string -> unit
+
+  (** Whether a picture can be shared from here, with the messenger or the album of a phone. *)
+  val can_share : unit -> bool
+
+  (** [share_image "#card img" "card.png"] lets the visitor pick whom to send it to. Call it in the handler of a click. *)
+  val share_image : string -> string -> unit
+
+  (** Whether a media query is true now: [matches "(prefers-reduced-motion: reduce)"]. For how something looks CSS asks it itself. *)
+  val matches : string -> bool
 end
 
 (** {1 Markup}
@@ -455,6 +464,10 @@ val ext : ('a, unit, string) format -> 'a
 
 (** Go to another page from code, as if a link had been clicked. *)
 val navigate : string -> unit
+
+(** Keep what a page shows in its address, so that it can be reloaded and sent to somebody: [readdress "/foxes?sort=age"] stays on the page, and
+    {!query} follows. Going back leaves the page, as if there had been no other address. *)
+val readdress : string -> unit
 
 (** Return a 404: the markup that says that there is nothing here calls this as well. *)
 val not_found : unit -> unit

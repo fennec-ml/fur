@@ -12,3 +12,6 @@ let rect sel = Option.map (fun (left, top, width, height) -> { left; top; width;
 let viewport = Platform.viewport
 let copy = Platform.clipboard_write
 let save_image = Platform.save_image
+let can_share = Platform.can_share
+let share_image = Platform.share_image
+let matches = Platform.matches

@@ -14,6 +14,9 @@ let hydrate (islands : Fur.Island.packed list) element =
 
 let start (islands : Fur.Island.packed list) =
   Fur_client_data.install ();
+  let router = Fur.Router.make () in
+  Fur.Router.activate router;
+  Fur.Router.set_path router (Fur_client_router.address ());
   (* one that is within another belongs to that one *)
   let outermost = call document "querySelectorAll" [| text "fur-island:not(fur-island fur-island)" |] in
   for i = 0 to int_of_float (to_number (get outermost "length")) - 1 do

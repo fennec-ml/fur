@@ -50,6 +50,10 @@ module Home = struct
       <p id="minutes">{!seconds}</p>
       <button id="copy" onClick={Browser.copy "a fox" (fun it_is_there -> set copied (if it_is_there then "copied" else "no"))}>Copy</button>
       <p id="copied">{!copied}</p>
+      <button id="readdress" onClick={readdress "/?from=here"}>Readdress</button>
+      <img id="dot" alt="" width={2} height={2} src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='2' height='2'/%3E" />
+      <button id="share" onClick={if Browser.can_share () then Browser.share_image "#dot" "dot.png" else set copied "nowhere to share"}>Share</button>
+      <button id="narrow" onClick={set copied (if Browser.matches "(max-width: 500px)" then "narrow" else "wide")}>How wide</button>
     </div>
 end
 
@@ -75,7 +79,7 @@ end
 module Greeter = struct
   let make name () =
     let greeted = signal 0 in
-    <p class="greeter"><button onClick={greeted += 1}>{name}</button><output>{!greeted}</output></p>
+    <p class="greeter" title={pathname () ^ Option.value (query "from") ~default:""}><button onClick={greeted += 1}>{name}</button><output>{!greeted}</output></p>
 
   let text = { Json.write = (fun s -> "\"" ^ s ^ "\""); read = (fun s -> if String.length s > 2 then Ok (String.sub s 1 (String.length s - 2)) else Error "too short") }
   let island = Island.v "greeter.mlx" text make

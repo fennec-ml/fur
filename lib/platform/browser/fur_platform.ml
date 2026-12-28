@@ -1,4 +1,5 @@
 open Fur_js
+module Js = Jsoo_runtime.Js
 
 let of_event name = match !event with Some e -> there (get e name) | None -> None
 let of_target name = Option.bind (of_event "target") (fun target -> there (get target name))
@@ -24,7 +25,10 @@ let event_in_field () =
 
 let event_chord () = List.exists (fun key -> asked to_bool false (of_event key)) [ "ctrlKey"; "metaKey"; "altKey" ]
 let location_assign address = ignore (call (get window "location") "assign" [| text address |])
-let push_state address = ignore (call (get window "history") "pushState" [| null; text ""; text address |])
+let in_history name address = ignore (call (get window "history") name [| null; text ""; text address |])
+let push_state = in_history "pushState"
+let replace_state = in_history "replaceState"
+let matches query = to_bool (get (call window "matchMedia" [| text query |]) "matches")
 
 (* Reading [localStorage] raises where the visitor does not allow any. *)
 let storage f otherwise = match there (get window "localStorage") with Some storage -> f storage | None | (exception _) -> otherwise
@@ -73,7 +77,7 @@ let clipboard_write copied tell =
     ignore (call written "then" [| callback (fun _ -> tell true); callback (fun _ -> the_old_way ()) |])
   | None -> the_old_way ()
 
-let save_image selector name =
+let drawn selector f =
   Option.iter
     (fun image ->
       let width = get image "naturalWidth" and height = get image "naturalHeight" in
@@ -82,12 +86,35 @@ let save_image selector name =
         set canvas "width" width;
         set canvas "height" height;
         ignore (call (call canvas "getContext" [| text "2d" |]) "drawImage" [| image; number 0.; number 0. |]);
-        let link = call document "createElement" [| text "a" |] in
-        set_attribute link "download" name;
-        set link "href" (call canvas "toDataURL" [||]);
-        ignore (call link "click" [||])
+        f canvas
       end)
     (find selector)
+
+let save_image selector name =
+  drawn selector (fun canvas ->
+      let link = call document "createElement" [| text "a" |] in
+      set_attribute link "download" name;
+      set link "href" (call canvas "toDataURL" [||]);
+      ignore (call link "click" [||]))
+
+let shared parts name =
+  let options = Js.obj [| ("type", text "image/png") |] in
+  let file = Js.new_obj (get window "File") [| Js.array parts; text name; options |] in
+  Js.obj [| ("files", Js.array [| file |]) |]
+
+(* It is asked with an empty file: some browsers share an address and no picture. *)
+let can_share () =
+  let navigator = get window "navigator" in
+  Option.is_some (there (get navigator "canShare")) && to_bool (call navigator "canShare" [| shared [||] "a.png" |])
+
+let share_image selector name =
+  drawn selector (fun canvas ->
+      let share picture =
+        let sharing = call (get window "navigator") "share" [| shared [| picture |] name |] in
+        (* whoever thinks better of it has made no mistake *)
+        ignore (call sharing "catch" [| callback (fun _ -> ()) |])
+      in
+      ignore (call canvas "toBlob" [| callback share |]))
 
 let now () = to_number (call (get window "Date") "now" [||]) /. 1000.
 
@@ -125,14 +152,14 @@ module Table = struct
   external to_value : Fur_js.t -> 'a = "%identity"
 
   (* a text of OCaml has bytes, and as the key of a [Map] they stay what they are *)
-  let key = Jsoo_runtime.Js.bytestring
+  let key = Js.bytestring
   let map = get window "Map"
-  let create () = Jsoo_runtime.Js.new_obj map [||]
+  let create () = Js.new_obj map [||]
   let find t name = Option.map to_value (there (call t "get" [| key name |]))
   let set t name v = ignore (call t "set" [| key name; of_value v |])
   let remove t name = ignore (call t "delete" [| key name |])
   let clear t = ignore (call t "clear" [||])
-  let iter f t = ignore (call t "forEach" [| Obj.magic (Jsoo_runtime.Js.callback_with_arity 2 (fun v name -> f (Jsoo_runtime.Js.to_bytestring name) (to_value v))) |])
+  let iter f t = ignore (call t "forEach" [| Obj.magic (Js.callback_with_arity 2 (fun v name -> f (Js.to_bytestring name) (to_value v))) |])
 end
 
 let seeds : string Table.t = Table.create ()

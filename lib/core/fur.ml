@@ -37,6 +37,7 @@ let query_params () = Router.query_params (Router.current ())
 let query name = List.assoc_opt name (query_params ())
 let pathname () = Router.pathname (Router.current ())
 let navigate = Router.navigate
+let readdress = Router.readdress
 let sync_path = Router.sync_path
 let outlet ?within () = Router.outlet ?within (Router.current ())
 let not_found = Router.mark_not_found
