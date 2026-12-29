@@ -1,5 +1,5 @@
-(* The styles of an app are one text, and [fur styles] has written into it what belongs to whom: before those of a file stands its scope, "/*~fur-1a2b3c*/", and at the
-   beginning, for each island, the scopes of all that it may ever show, "/*~oracle fur-1a2b3c fur-4d5e6f*/". So a page that boots no app can have its own and no others. *)
+(* The styles of an app are one text, and [fur styles] has written into it what belongs to whom: before those of a file stands its scope, "/*~k1a2b3*/", and at the
+   beginning, for each island, the scopes of all that it may ever show, "/*~oracle k1a2b3 m4d5e6*/". So a page that boots no app can have its own and no others. *)
 
 type t = { always : string; islands : (string * string list) list; scoped : (string * string) list }
 

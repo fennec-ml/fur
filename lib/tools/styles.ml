@@ -36,7 +36,14 @@ let%test "all styles of a file are of one scope, and each is known by its place"
   List.map (fun (at, css) -> (css, String.sub source at (String.length css))) (in_source source) = [ (".a { b: c }", ".a { b: c }"); (".d { e: f }", ".d { e: f }") ]
   && in_source "[%%style \"no\"] [%%style {css| open" = []
 
-let scope styles = "fur-" ^ String.sub (Digest.to_hex (Digest.string (String.concat "\n" styles))) 0 6
+(* It stands in each selector and at each element, so it is short, and it begins with a letter, so that a selector needs no quotes for it *)
+let scope styles =
+  let digest = Digest.string (String.concat "\n" styles) in
+  String.init 6 (fun i -> let from = if i = 0 then 26 else 36 in "abcdefghijklmnopqrstuvwxyz0123456789".[String.get_uint16_be digest (2 * i) mod from])
+
+let%test "a scope is a name" =
+  let scopes = List.init 500 (fun i -> scope [ string_of_int i ]) in
+  List.length (List.sort_uniq compare scopes) = 500 && List.for_all (fun s -> String.length s = 6 && s.[0] >= 'a' && s.[0] <= 'z') scopes
 
 (* ---- as much of CSS as it takes to find the selectors ---- *)
 
@@ -71,6 +78,42 @@ let without_comments css =
   go 0;
   Buffer.contents b
 
+(* The same without what only a reader needs. Blanks stay where they may mean something: between the parts of a selector or a value, and around the signs of a sum *)
+let compact css =
+  let n = String.length css in
+  let b = Buffer.create n in
+  let last back = let at = Buffer.length b - 1 - back in if at < 0 then ' ' else Buffer.nth b at in
+  let glued = function '{' | '}' | ';' | ',' | ':' | '(' | '>' | ' ' -> true | _ -> false in
+  let is_zero_alone () = last 0 = '0' && (match last 1 with ' ' | ':' | ',' | '(' -> true | '-' -> List.mem (last 2) [ ' '; ':'; ','; '(' ] | _ -> false) in
+  let without_last () = Buffer.truncate b (Buffer.length b - 1) in
+  let rec go i blank =
+    if i < n then
+      match css.[i] with
+      | c when is_blank c -> go (i + 1) true
+      | '{' | '}' | ';' | ',' | ')' | '>' as c ->
+        if c = '}' && last 0 = ';' then without_last ();
+        Buffer.add_char b c;
+        go (i + 1) false
+      | c ->
+        if blank && not (glued (last 0)) then Buffer.add_char b ' ';
+        let stop = match c with '"' | '\'' -> min n (after_string css c (i + 1)) | '\\' -> min n (i + 2) | _ -> i + 1 in
+        if c = '.' && is_zero_alone () && stop < n && css.[stop] >= '0' && css.[stop] <= '9' then without_last ();
+        Buffer.add_string b (slice css i stop);
+        go stop false
+  in
+  go 0 false;
+  Buffer.contents b
+
+let%test "blanks that mean nothing go, and the last semicolon" =
+  compact ".a , .b > p {\n  color : red;\n  margin: 0 auto;\n}\n@media (min-width: 60rem) { .c { d: e; } }" = ".a,.b>p{color :red;margin:0 auto}@media (min-width:60rem){.c{d:e}}"
+
+let%test "those that mean something stay" =
+  List.for_all (fun css -> compact css = css || (print_endline (compact css); false))
+    [ ".a .b :hover{c:d}"; ".a{width:calc(1px + 2px - var(--a,3px))}"; {|.a::before{content:" ; { 0.5 "}|}; ".a{margin:-1px 0 .5rem}"; ".x-0.y{b:c}"; {|.a\26 b{c:d}|}; "@media screen and (hover){.a{b:c!important}}" ]
+
+let%test "a number needs no zero before its point" = compact ".a { opacity: 0.5; margin: -0.5em 10.5px; transition: all 0.2s cubic-bezier(0.3, 0.1, 0, 1) }" = ".a{opacity:.5;margin:-.5em 10.5px;transition:all .2s cubic-bezier(.3,.1,0,1)}"
+let%prop "it has nothing left to do the second time, whatever the text" = fun (css : string) -> let once = compact css in String.length once <= String.length css && String.length (compact once) <= String.length once
+
 (* [(".a, .b", Some "color: red")], and [("@import …;", None)] for what has no braces *)
 let rules css =
   let n = String.length css in
@@ -103,45 +146,45 @@ let scoped_selector ~scope selector =
     if colon >= n then n else if List.exists is [ "::"; ":before"; ":after"; ":first-line"; ":first-letter" ] then colon else pseudo_element (colon + 1)
   in
   let at = pseudo_element 0 in
-  Printf.sprintf "%s[data-fur=\"%s\"]%s" (slice selector 0 at) scope (slice selector at n)
+  Printf.sprintf "%s[data-fur=%s]%s" (slice selector 0 at) scope (slice selector at n)
 
 let at_rules_of_rules = [ "@media"; "@supports"; "@container"; "@layer"; "@scope"; "@starting-style" ]
 
 let scoped ~scope css =
-  let rec sheet css = String.concat "\n" (List.filter_map rule (rules css))
+  let rec sheet css = String.concat "" (List.filter_map rule (rules css))
   and rule = function
     | "", _ -> None
     | statement, None -> Some statement
     | head, Some body when head.[0] = '@' ->
       let name = String.lowercase_ascii (slice head 0 (next head (fun c -> is_blank c || c = '(') 0)) in
-      Some (if List.mem name at_rules_of_rules then Printf.sprintf "%s {\n%s\n}" head (sheet body) else Printf.sprintf "%s { %s }" head (String.trim body))
-    | head, Some body -> Some (Printf.sprintf "%s { %s }" (String.concat ", " (List.map (scoped_selector ~scope) (selectors head))) (String.trim body))
+      Some (Printf.sprintf "%s{%s}" head (if List.mem name at_rules_of_rules then sheet body else body))
+    | head, Some body -> Some (Printf.sprintf "%s{%s}" (String.concat "," (List.map (scoped_selector ~scope) (selectors head))) body)
   in
-  sheet (without_comments css)
+  sheet (compact (without_comments css))
 
 let%fixture is css expected =
   let made = scoped ~scope:"x" css in
-  let expected = String.concat "[data-fur=\"x\"]" (String.split_on_char '@' expected) in
+  let expected = String.concat "[data-fur=x]" (String.split_on_char '@' expected) in
   made = expected || (Printf.printf "%s\n  instead of\n%s\n" made expected; false)
 
 let%test "each selector is for the scope, before a pseudo-element" =
-  is ".a, .b > p { color: red }" ".a@, .b > p@ { color: red }"
-  && is "details[open] > summary::after { top: 0 }" "details[open] > summary@::after { top: 0 }"
-  && is "a:hover::before, a:before { top: 0 }" "a:hover@::before, a@:before { top: 0 }"
+  is ".a, .b > p { color: red }" ".a@,.b>p@{color:red}"
+  && is "details[open] > summary::after { top: 0 }" "details[open]>summary@::after{top:0}"
+  && is "a:hover::before, a:before { top: 0 }" "a:hover@::before,a@:before{top:0}"
 
 let%test "commas and colons in brackets and strings are no selector's end" =
-  is ":is(.a, .b)[title='::,'] { color: red }" ":is(.a, .b)[title='::,']@ { color: red }"
-  && is {|.a[title="}\""] { content: "{;}" }|} {|.a[title="}\""]@ { content: "{;}" }|}
+  is ":is(.a, .b)[title='::,'] { color: red }" ":is(.a,.b)[title='::,']@{color:red}"
+  && is {|.a[title="}\""] { content: "{;}" }|} {|.a[title="}\""]@{content:"{;}"}|}
 
 let%test "rules in a condition are for the scope too, and so are those behind it" =
   scoped ~scope:"x" ".a { b: c }\n@media (max-width: 640px) { .b { d: e } }\n.f { g: h }"
-  = ".a[data-fur=\"x\"] { b: c }\n@media (max-width: 640px) {\n.b[data-fur=\"x\"] { d: e }\n}\n.f[data-fur=\"x\"] { g: h }"
+  = ".a[data-fur=x]{b:c}@media (max-width:640px){.b[data-fur=x]{d:e}}.f[data-fur=x]{g:h}"
 
 let%test "what has no selectors stays, and comments go" =
   scoped ~scope:"x" "/* a { brace */ @keyframes spin { from { rotate: 0 } to { rotate: 1turn } } @import 'a;b'; .s { a: b }"
-  = "@keyframes spin { from { rotate: 0 } to { rotate: 1turn } }\n@import 'a;b';\n.s[data-fur=\"x\"] { a: b }"
+  = "@keyframes spin{from{rotate:0}to{rotate:1turn}}@import 'a;b';.s[data-fur=x]{a:b}"
 
-let%test "a nested rule stays in its own" = is ".a { b: c; &:hover { d: e } }" ".a@ { b: c; &:hover { d: e } }"
+let%test "a nested rule stays in its own" = is ".a { b: c; &:hover { d: e } }" ".a@{b:c;&:hover{d:e}}"
 let%test "what is not closed ends with the text" = List.for_all (fun css -> String.length (scoped ~scope:"x" css) >= 0) [ ".a { b: c"; ".a {"; ".a"; "/* x"; "'x"; ".a[ { }"; "\\" ]
 
 (* ---- for e-mails ---- *)
@@ -235,10 +278,10 @@ let is_island source = find_from source 0 "Island.v " <> None || find_from sourc
 let is_document source = find_from source 0 "Doc.styles " <> None
 let module_name file = String.capitalize_ascii (Filename.remove_extension (Filename.basename file))
 
-(* Each island with the scopes of all that it can show: of itself, of the components that it mentions, and of theirs *)
-let islands files =
+(* Each island with the scopes of all that it can show: of itself, of the components that it mentions, and of theirs. A page is shown by nobody, though a module that is mentioned may be called as it is *)
+let islands ~is_page files =
   let known = Hashtbl.create 256 in
-  List.iter (fun (file, source) -> Hashtbl.add known (module_name file) source) files;
+  List.iter (fun (file, source) -> if not (is_page file) then Hashtbl.add known (module_name file) source) files;
   let reached source =
     let seen = Hashtbl.create 32 and scopes = ref [] in
     let rec look source =
@@ -252,10 +295,10 @@ let islands files =
 
 let%test "an island comes with the styles of all that it can show" =
   let styled css more = Printf.sprintf "%s\n[%%%%style {|%s|}]" more css in
-  islands [ ("c/oracle.mlx", styled ".o{}" "let island = Island.v __FILE__ codec make <Card />"); ("c/card.mlx", styled ".c{}" "<Mark />"); ("c/mark.mlx", "<Card />"); ("c/other.mlx", styled ".x{}" "") ]
+  islands ~is_page:(fun file -> file = "p/list.mlx") [ ("p/list.mlx", styled ".p{}" ""); ("c/oracle.mlx", styled ".o{}" "let island = Island.v __FILE__ codec make <Card /> List.map"); ("c/card.mlx", styled ".c{}" "<Mark />"); ("c/mark.mlx", "<Card />"); ("c/other.mlx", styled ".x{}" "") ]
   = [ ("oracle", List.sort compare [ scope [ ".o{}" ]; scope [ ".c{}" ] ]) ]
 
-let module_text ?(check = fun ~file:_ _ -> ()) ?(in_pages = fun _ -> true) ?tokens files =
+let module_text ?(check = fun ~file:_ _ -> ()) ?(in_pages = fun _ -> true) ?(is_page = fun _ -> false) ?tokens files =
   let properties = Option.fold ~none:[] ~some:properties tokens in
   let sheet (file, source) =
     match in_source source with
@@ -270,7 +313,7 @@ let module_text ?(check = fun ~file:_ _ -> ()) ?(in_pages = fun _ -> true) ?toke
   let island (name, scopes) = Printf.sprintf "/*~%s*/" (String.concat " " (name :: scopes)) in
   let pages =
     List.map (fun (_, scope, css) -> scoped ~scope css) around_all
-    @ (if others = [] then [] else List.map island (islands files))
+    @ (if others = [] then [] else List.map island (islands ~is_page files))
     @ List.map (fun (_, scope, css) -> Printf.sprintf "/*~%s*/%s" scope (scoped ~scope css)) others
   in
   let rules (_, scope, css) = List.map (fun (selector, body) -> Printf.sprintf "  (%S, %S, %S);\n" scope selector (resolved properties body)) (inline css) in
@@ -278,9 +321,9 @@ let module_text ?(check = fun ~file:_ _ -> ()) ?(in_pages = fun _ -> true) ?toke
     (String.concat "\n" pages)
     (String.concat "" (List.concat_map rules sheets))
 
-let write ?check ?in_pages ?tokens ~into folders =
+let write ?check ?in_pages ?is_page ?tokens ~into folders =
   let of_folder folder = List.map (fun file -> let file = Filename.concat folder file in (file, Files.read file)) (Files.mlx folder) in
-  Files.write into (module_text ?check ?in_pages ?tokens:(Option.map Files.read tokens) (List.concat_map of_folder folders))
+  Files.write into (module_text ?check ?in_pages ?is_page ?tokens:(Option.map Files.read tokens) (List.concat_map of_folder folders))
 
 let%test "the module of an app's styles" =
   Hunt_unit.with_files
@@ -291,7 +334,7 @@ let%test "the module of an app's styles" =
   write ~check:(fun ~file css -> checked := (Filename.basename file, css) :: !checked) ~tokens:(Filename.concat folder "theme.css") ~into [ Filename.concat folder "c" ];
   let made = Files.read (Filename.concat folder "styles.ml") in
   let scope = scope [ ".card { color: var(--ink, black); gap: var(--none, calc(1px + 2px)) }" ] in
-  Hunt_unit.contains made (Printf.sprintf ".card[data-fur=%S] { color: var(--ink, black)" scope)
+  Hunt_unit.contains made (Printf.sprintf ".card[data-fur=%s]{color:var(--ink,black)" scope)
   && Hunt_unit.contains made (Printf.sprintf "(%S, \".card\", \"color: #111; gap: var(--none, calc(1px + 2px))\");" scope)
   && (write ~in_pages:(fun file -> Filename.basename file <> "card.mlx") ~into [ Filename.concat folder "c" ];
       let made = Files.read into in

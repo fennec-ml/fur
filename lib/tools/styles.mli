@@ -15,7 +15,7 @@ val in_source : string -> (int * string) list
 (** The scope of a file that has these styles. *)
 val scope : string list -> string
 
-(** A stylesheet for the elements of one scope. What stands in [@media] and its like is scoped, and [@keyframes] and its like have
+(** A stylesheet for the elements of one scope, as short as it can be written. What stands in [@media] and its like is scoped, and [@keyframes] and its like have
     no selectors to scope. *)
 val scoped : scope:string -> string -> string
 
@@ -35,8 +35,8 @@ val is_island : string -> bool
     In [css] stands what belongs to which component, as comments, by which {!Fur.Doc.around} finds the styles of one page. Those of a document,
     which is around the pages and shows [Doc.styles], are on all of them.
 
-    A file of which [in_pages] says no is only drawn for mails: its styles are in [inline] alone. [check] gets each style as it is in its file, everything else blank: what it finds in a line is in that line of the file. *)
-val module_text : ?check:(file:string -> string -> unit) -> ?in_pages:(string -> bool) -> ?tokens:string -> (string * string) list -> string
+    A file of which [in_pages] says no is only drawn for mails: its styles are in [inline] alone. Of a page, [is_page], no island has the styles: it is no component that somebody shows. [check] gets each style as it is in its file, everything else blank: what it finds in a line is in that line of the file. *)
+val module_text : ?check:(file:string -> string -> unit) -> ?in_pages:(string -> bool) -> ?is_page:(string -> bool) -> ?tokens:string -> (string * string) list -> string
 
 (** Writes it, for all [.mlx] below these folders. Here [tokens] is the file of the stylesheet. *)
-val write : ?check:(file:string -> string -> unit) -> ?in_pages:(string -> bool) -> ?tokens:string -> into:string -> string list -> unit
+val write : ?check:(file:string -> string -> unit) -> ?in_pages:(string -> bool) -> ?is_page:(string -> bool) -> ?tokens:string -> into:string -> string list -> unit
