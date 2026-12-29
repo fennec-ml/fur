@@ -333,4 +333,18 @@ end
 let%test "a component may say what it returns" =
   Fur.to_html <Typed label="den" /> = "<b>den</b>" && Fur.to_html <Typed_inside /> = "<b>1</b>"
 
+let place = signal "den"
+
+module Posts = struct
+  let make () = <form method="post" action={"/to/" ^ !place}><b>"x"</b></form>
+end
+
+let%test "a form that is all of a component goes where its signal says" =
+  let at = Fake.create_element "" in
+  let _ = D.mount_root at (fun () -> <Posts />) in
+  let action () = Fake.get_attr (List.hd at.kids) "action" in
+  let before = action () in
+  flush_sync (fun () -> set place "wood");
+  before = Some "/to/den" && action () = Some "/to/wood"
+
 let () = exit (Hunt_unit.run ())

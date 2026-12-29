@@ -137,7 +137,8 @@ let element ~loc tag ~key ~labeled ~tail ~children =
   in
   let key = match key with Some key -> [ (Labelled "key", key) ] | None -> [] in
   let h attrs children = pexp_apply ~loc [%expr Fur.h] (key @ [ (Nolabel, estring ~loc spec.tag); (Nolabel, attrs); (Nolabel, children) ]) in
-  if may_post then [%expr let __fur_attrs = [%e attrs] in [%e h [%expr __fur_attrs] [%expr Fur.Csrf.within __fur_attrs [%e children]]]] else h attrs children
+  (* a function and no [let], which in front of the markup would be the setup, and its signals would be read once *)
+  if may_post then [%expr (fun __fur_attrs -> [%e h [%expr __fur_attrs] [%expr Fur.Csrf.within __fur_attrs [%e children]]]) [%e attrs]] else h attrs children
 
 (* ---- Islands ----
    [<Oracle.island deck=(d) />] is [Fur.Island.render Oracle.island Oracle.{ deck = d }]: the attributes are the record of the
