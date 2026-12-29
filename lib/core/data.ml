@@ -201,8 +201,14 @@ let model_local (json : _ Json.t) name ~fallback (fetcher : 'a Server_only.t) =
   declare name { is_json = true; run = (fun () -> json.write (Server_only.run fetcher)) };
   model_local_client json name ~fallback
 
+(* What several components have together ([Per_render.get_or]) is made in the first round on a server and read in the next one, when its data is there. *)
+let state r =
+  match get r.st with
+  | Loading when not !is_browser -> Option.iter (fun text -> set r.st (Ready (r.decode text))) (seed r.key); peek r.st
+  | state -> state
+
 (* reactive readers (each subscribes via get) *)
-let value r = match get r.st with Ready v -> v | _ -> r.fallback  (* fallback until ready *)
+let value r = match state r with Ready v -> v | _ -> r.fallback  (* fallback until ready *)
 
 let%test_unit "seeded resource is ready value" =
   clear_seed ();
@@ -218,7 +224,7 @@ let%test_unit "miss shows fallback" =
   Hunt_unit.check_eq "miss shows fallback"
     ~expected:"f" ~got:(value miss)
 
-let loading r = match get r.st with Loading -> true | _ -> false
+let loading r = match state r with Loading -> true | _ -> false
 
 let%test_unit "seeded not loading" =
   clear_seed ();
@@ -281,6 +287,16 @@ let%fixture card_json =
         | exception _ -> Error "no card") }
 
 let%fixture no_card = { who = "?"; count = 0 }
+
+let%test "what is kept for the whole render has its data in the next round, read once" =
+  let kept = Per_render.key () and reads = ref 0 in
+  let json = { card_json with read = (fun text -> incr reads; card_json.read text) } in
+  with_context @@ fun () ->
+  let page () =
+    let card = Per_render.get_or kept (fun () -> model_local json "a card" ~fallback:no_card (Server_only.fn (fun () -> { who = "Ada"; count = 7 }))) in
+    (value card).who ^ (value card).who
+  in
+  rendered page = "AdaAda" && !reads = 1
 
 let%test "a typed value comes back as it was written" =
   with_context @@ fun () ->
