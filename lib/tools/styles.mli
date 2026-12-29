@@ -23,7 +23,8 @@ val scoped : scope:string -> string -> string
     [.card], or one element, [p]. Programs for mail read no stylesheet. *)
 val inline : string -> (string * string) list
 
-(** The names with a capital in a source, each once: whatever component it shows is among them. An island has the styles of those, too. *)
+(** The modules that a source uses, each once: whatever component it shows is among them. An island has the styles of those, too. A constructor that
+    is called as some file is no use of it. *)
 val mentioned : string -> string list
 
 val is_island : string -> bool

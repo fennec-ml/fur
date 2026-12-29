@@ -207,18 +207,27 @@ let rec resolved properties css =
 let mentioned source =
   let n = String.length source and found = Hashtbl.create 32 in
   let is_part = function 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' | '\'' -> true | _ -> false in
-  let rec go i =
+  let char i = if i >= 0 && i < n then source.[i] else ' ' in
+  (* [before] is the word before this one. A module that is given a name has it after "module", and what it is comes next *)
+  let rec go before i =
     if i < n then
-      if not (is_part source.[i]) then go (i + 1)
+      if not (is_part source.[i]) then go before (i + 1)
       else
         let stop = next_that_is_not is_part source i in
-        (match source.[i] with 'A' .. 'Z' -> Hashtbl.replace found (slice source i stop) () | _ -> ());
-        go stop
+        let word = slice source i stop in
+        match word.[0] with
+        | 'A' .. 'Z' ->
+          let has_more = char stop = '.' && (is_part (char (stop + 1)) || String.contains "([{" (char (stop + 1))) in
+          if char (i - 1) <> '.' && (has_more || char (i - 1) = '<' || List.mem before [ "open"; "include"; "module =" ]) then Hashtbl.replace found word ();
+          go (if before = "module" then "module =" else word) stop
+        | _ -> go word stop
   in
-  go 0;
+  go "" 0;
   List.sort compare (Hashtbl.fold (fun name () names -> name :: names) found [])
 
-let%test "the names that a file mentions" = mentioned "let a = <Card x=(Fur.get b) />, Card.make' oN" = [ "Card"; "Fur" ]
+let%test "the modules that a file uses, and not its constructors, which may be called as a file is" =
+  mentioned "open Paths open! Kit let a = <Card x=(Fur.get b) y=Mars z=Planet.Venus />, Card.make' oN (Some Share) module W = Wheel (* Sun. And *) List.(map f)"
+  = [ "Card"; "Fur"; "Kit"; "List"; "Paths"; "Planet"; "Wheel" ]
 
 let is_island source = find_from source 0 "Island.v " <> None || find_from source 0 "Island.plain " <> None
 
