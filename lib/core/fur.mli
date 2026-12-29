@@ -152,6 +152,13 @@ module Browser : sig
   (** [share_image "#card img" "card.png"] lets the visitor pick whom to send it to. Call it in the handler of a click. *)
   val share_image : string -> string -> unit
 
+  val can_copy_image : unit -> bool
+  (** Whether a picture can be put on the clipboard here. Ask in the browser: on the server it is [false]. *)
+
+  (** [copy_image "#card img" (fun done_ -> …)] puts what an [img] shows on the clipboard, to be pasted into a message or a document. Call it in the
+      handler of a click. *)
+  val copy_image : string -> (bool -> unit) -> unit
+
   (** Whether a media query is true now: [matches "(prefers-reduced-motion: reduce)"]. For how something looks CSS asks it itself. *)
   val matches : string -> bool
 end

@@ -64,6 +64,9 @@ val can_share : unit -> bool
 (** Hands what an [img] shows, as a PNG with this name, to the program that the visitor picks. *)
 val share_image : string -> string -> unit
 
+val can_copy_image : unit -> bool
+val copy_image : string -> (bool -> unit) -> unit
+
 (** {1 Time} *)
 
 (** The seconds since 1970, on both sides. *)

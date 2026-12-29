@@ -105,6 +105,12 @@ let%browser "a picture is handed to whom the visitor picks, where a browser can 
   page |> before_load "navigator.canShare = undefined" |> goto "/" |> alive |> click "#share" |> expect_text_is "#copied" "nowhere to share"
   |> share |> goto "/" |> alive |> click "#share" |> wait_for "window.shared && shared.name === 'dot.png' && shared.type === 'image/png' && shared.size > 50" |> expect_no_errors |> ignore
 
+let%browser "a picture is put on the clipboard, and one hears whether it has arrived" = fun page ->
+  let write = before_load "Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { write: async ([item]) => { window.pasted = await item.getType('image/png') } } })" in
+  let no = before_load "Object.defineProperty(navigator, 'clipboard', { value: { write: () => Promise.reject('no') } })" in
+  page |> write |> goto "/" |> alive |> click "#copy-dot" |> expect_text_is "#copied" "a dot" |> expect_js "pasted.type === 'image/png' && pasted.size > 50" |> expect_no_errors
+  |> no |> goto "/" |> alive |> click "#copy-dot" |> expect_text_is "#copied" "no" |> before_load "delete window.ClipboardItem" |> goto "/" |> alive |> click "#copy-dot" |> expect_text_is "#copied" "no pictures" |> ignore
+
 let%browser "how wide the page is, as its styles would ask" = fun page ->
   page |> resize 400 700 |> goto "/" |> alive |> click "#narrow" |> expect_text_is "#copied" "narrow" |> resize 900 700 |> click "#narrow" |> expect_text_is "#copied" "wide" |> ignore
 

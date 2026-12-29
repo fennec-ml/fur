@@ -82,3 +82,5 @@ let clipboard_write (_ : string) (_ : bool -> unit) = ()
 let save_image (_ : string) (_ : string) = ()
 let can_share () = false
 let share_image (_ : string) (_ : string) = ()
+let can_copy_image () = false
+let copy_image (_ : string) (_ : bool -> unit) = ()

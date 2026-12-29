@@ -121,6 +121,20 @@ let share_image selector name =
       in
       ignore (call canvas "toBlob" [| callback share |]))
 
+let item () = there (get window "ClipboardItem")
+let can_copy_image () = Option.is_some (item ()) && Option.is_some (there (get (get window "navigator") "clipboard"))
+
+(* The clipboard gets a promise: Safari takes nothing that is only asked for once the click is over *)
+let copy_image selector f =
+  match item () with
+  | None -> f false
+  | Some item ->
+    drawn selector (fun canvas ->
+        let picture = Js.new_obj (get window "Promise") [| callback (fun resolve -> ignore (call canvas "toBlob" [| resolve |])) |] in
+        let clipboard = get (get window "navigator") "clipboard" in
+        let copied = call clipboard "write" [| Js.array [| Js.new_obj item [| Js.obj [| ("image/png", picture) |] |] |] |] in
+        ignore (call copied "then" [| callback (fun _ -> f true); callback (fun _ -> f false) |]))
+
 let now () = to_number (call (get window "Date") "now" [||]) /. 1000.
 
 let timer start stop secs f =

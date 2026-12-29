@@ -14,4 +14,6 @@ let copy = Platform.clipboard_write
 let save_image = Platform.save_image
 let can_share = Platform.can_share
 let share_image = Platform.share_image
+let can_copy_image = Platform.can_copy_image
+let copy_image = Platform.copy_image
 let matches = Platform.matches
