@@ -77,17 +77,22 @@ let clipboard_write copied tell =
     ignore (call written "then" [| callback (fun _ -> tell true); callback (fun _ -> the_old_way ()) |])
   | None -> the_old_way ()
 
+(* Whoever asks for a picture that is still loading gets it once it is there. *)
 let drawn selector f =
   Option.iter
     (fun image ->
-      let width = get image "naturalWidth" and height = get image "naturalHeight" in
-      if to_bool (get image "complete") && to_number width > 0. then begin
-        let canvas = call document "createElement" [| text "canvas" |] in
-        set canvas "width" width;
-        set canvas "height" height;
-        ignore (call (call canvas "getContext" [| text "2d" |]) "drawImage" [| image; number 0.; number 0. |]);
-        f canvas
-      end)
+      let draw () =
+        let width = get image "naturalWidth" and height = get image "naturalHeight" in
+        if to_number width > 0. then begin
+          let canvas = call document "createElement" [| text "canvas" |] in
+          set canvas "width" width;
+          set canvas "height" height;
+          ignore (call (call canvas "getContext" [| text "2d" |]) "drawImage" [| image; number 0.; number 0. |]);
+          f canvas
+        end
+      in
+      if to_bool (get image "complete") then draw ()
+      else ignore (call image "addEventListener" [| text "load"; callback (fun _ -> draw ()); Js.obj [| ("once", bool true) |] |]))
     (find selector)
 
 let save_image selector name =

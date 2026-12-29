@@ -53,6 +53,7 @@ module Home = struct
       <button id="readdress" onClick={readdress "/?from=here"}>Readdress</button>
       <img id="dot" alt="" width={2} height={2} src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='2' height='2'/%3E" />
       <button id="share" onClick={if Browser.can_share () then Browser.share_image "#dot" "dot.png" else set copied "nowhere to share"}>Share</button>
+      <button id="save" onClick={Browser.save_image "#dot" "dot.png"}>Save</button>
       <button id="narrow" onClick={set copied (if Browser.matches "(max-width: 500px)" then "narrow" else "wide")}>How wide</button>
     </div>
 end

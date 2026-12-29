@@ -143,7 +143,7 @@ module Browser : sig
   (** Copy a text to the clipboard, and hear whether it has arrived. *)
   val copy : string -> (bool -> unit) -> unit
 
-  (** [save_image "#card img" "card.png"] downloads what an [img] shows. *)
+  (** [save_image "#card img" "card.png"] downloads what an [img] shows, once it has loaded. *)
   val save_image : string -> string -> unit
 
   (** Whether a picture can be shared from here, with the messenger or the album of a phone. *)

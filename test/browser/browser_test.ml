@@ -53,6 +53,11 @@ let%browser "what a browser remembers, copies and counts" = fun page ->
   Hunt_unit.check_eq "clipboard" ~expected:"a fox" ~got:(read_clipboard page);
   page |> advance 120. |> expect_text_is "#minutes" "2" |> ignore
 
+let%browser "a picture that is still loading is saved once it is there" = fun page ->
+  let hurry = {|document.querySelector('#dot').src = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='9'/%3E"; document.querySelector('#save').click()|} in
+  let file = page |> goto "/" |> alive |> downloaded_by (eval hurry) in
+  Hunt_unit.check "a PNG" (file.filename = "dot.png" && String.starts_with ~prefix:"\137PNG" file.data)
+
 let%browser "a list keeps the elements of what is still in it" = fun page ->
   page |> goto "/foxes" |> alive |> fill "li:has-text(\"Bo\") .note" "sleeps" |> click "#turn"
   |> expect_texts "li b" [ "Dag"; "Cleo"; "Bo"; "Ada" ]
