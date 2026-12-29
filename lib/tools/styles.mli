@@ -15,8 +15,8 @@ val in_source : string -> (int * string) list
 (** The scope of a file that has these styles. *)
 val scope : string list -> string
 
-(** A stylesheet for the elements of one scope, as short as it can be written. What stands in [@media] and its like is scoped, and [@keyframes] and its like have
-    no selectors to scope. *)
+(** A stylesheet for the elements of one scope, as short as it can be written. What stands in [@media] and its like is scoped, too. So are the names of its
+    [@keyframes]: [animation: turn 2s] means the [turn] of this file if it has one, and otherwise that of the stylesheet of the site. *)
 val scoped : scope:string -> string -> string
 
 (** The rules of a stylesheet that an e-mail can have in its [style=] attributes, as [(selector, declarations)]: those of one class,

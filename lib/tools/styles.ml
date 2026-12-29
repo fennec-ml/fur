@@ -150,17 +150,58 @@ let scoped_selector ~scope selector =
 
 let at_rules_of_rules = [ "@media"; "@supports"; "@container"; "@layer"; "@scope"; "@starting-style" ]
 
+let name_of_rule head = String.lowercase_ascii (slice head 0 (next head (fun c -> is_blank c || c = '(') 0))
+let is_word = function 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '-' | '_' | '.' | '\128' .. '\255' -> true | _ -> false
+
+(* The name of an animation that this rule describes. One in quotes stays as it is *)
+let animated head =
+  if not (String.ends_with ~suffix:"keyframes" (name_of_rule head)) then None
+  else
+    let name = String.trim (slice head (next head is_blank 0) (String.length head)) in
+    if name <> "" && String.for_all is_word name then Some name else None
+
+(* The declarations of a rule, and of those in it, with [rename] for each word that may be the name of an animation *)
+let with_animations rename body =
+  let n = String.length body and b = Buffer.create (String.length body) in
+  let rec words value i =
+    let from = next value is_word i in
+    let stop = next_that_is_not is_word value from in
+    Buffer.add_string b (slice value i from);
+    if from < String.length value then (Buffer.add_string b (rename (slice value from stop)); words value stop)
+  in
+  let rec go i =
+    let stop = next body (function ';' | '{' | '}' -> true | _ -> false) i in
+    let part = slice body i stop in
+    let colon = next part (( = ) ':') 0 in
+    (match String.lowercase_ascii (String.trim (slice part 0 colon)) with
+     | ("animation" | "animation-name" | "-webkit-animation" | "-webkit-animation-name") when stop >= n || body.[stop] <> '{' -> Buffer.add_string b (slice part 0 colon); words part colon
+     | _ -> Buffer.add_string b part);
+    if stop < n then (Buffer.add_char b body.[stop]; go (stop + 1))
+  in
+  go 0;
+  Buffer.contents b
+
 let scoped ~scope css =
+  let css = compact (without_comments css) in
+  let rec names css =
+    List.concat_map
+      (function
+        | head, Some body when head <> "" && head.[0] = '@' -> if List.mem (name_of_rule head) at_rules_of_rules then names body else Option.to_list (animated head)
+        | _ -> [])
+      (rules css)
+  in
+  let own = names css in
+  let rename name = if List.mem name own then name ^ "-" ^ scope else name in
   let rec sheet css = String.concat "" (List.filter_map rule (rules css))
   and rule = function
     | "", _ -> None
     | statement, None -> Some statement
     | head, Some body when head.[0] = '@' ->
-      let name = String.lowercase_ascii (slice head 0 (next head (fun c -> is_blank c || c = '(') 0)) in
-      Some (Printf.sprintf "%s{%s}" head (if List.mem name at_rules_of_rules then sheet body else body))
-    | head, Some body -> Some (Printf.sprintf "%s{%s}" (String.concat "," (List.map (scoped_selector ~scope) (selectors head))) body)
+      if List.mem (name_of_rule head) at_rules_of_rules then Some (Printf.sprintf "%s{%s}" head (sheet body))
+      else Some (Printf.sprintf "%s{%s}" (match animated head with Some name -> name_of_rule head ^ " " ^ rename name | None -> head) body)
+    | head, Some body -> Some (Printf.sprintf "%s{%s}" (String.concat "," (List.map (scoped_selector ~scope) (selectors head))) (if own = [] then body else with_animations rename body))
   in
-  sheet (compact (without_comments css))
+  sheet css
 
 let%fixture is css expected =
   let made = scoped ~scope:"x" css in
@@ -182,7 +223,15 @@ let%test "rules in a condition are for the scope too, and so are those behind it
 
 let%test "what has no selectors stays, and comments go" =
   scoped ~scope:"x" "/* a { brace */ @keyframes spin { from { rotate: 0 } to { rotate: 1turn } } @import 'a;b'; .s { a: b }"
-  = "@keyframes spin{from{rotate:0}to{rotate:1turn}}@import 'a;b';.s[data-fur=x]{a:b}"
+  = "@keyframes spin-x{from{rotate:0}to{rotate:1turn}}@import 'a;b';.s[data-fur=x]{a:b}"
+
+let%test "an animation is of its file, as a class is: two files may each have a turn" =
+  let turn = "@media print { @keyframes turn { to { rotate: 1turn } } }" and made = "@media print{@keyframes turn-x{to{rotate:1turn}}}" in
+  List.for_all
+    (fun (declarations, expected) -> let css = scoped ~scope:"x" (Printf.sprintf ".a { %s } %s" declarations turn) in css = ".a[data-fur=x]{" ^ expected ^ "}" ^ made || (print_endline css; false))
+    [ ("animation: turn 2s linear, var(--turn) 1s, other 3s", "animation:turn-x 2s linear,var(--turn) 1s,other 3s"); ("color: red; animation-name: turn; transition: turn 1s", "color:red;animation-name:turn-x;transition:turn 1s");
+      ("&.turn:hover { animation: .3s turn }", "&.turn:hover{animation:.3s turn-x}"); ({|animation: "turn" 1s; --turn: turn|}, {|animation:"turn" 1s;--turn:turn|}); ("animation: re-turn 1s, turned 2s", "animation:re-turn 1s,turned 2s") ]
+  && scoped ~scope:"x" ".a { animation: spin 1s }" = ".a[data-fur=x]{animation:spin 1s}"
 
 let%test "a nested rule stays in its own" = is ".a { b: c; &:hover { d: e } }" ".a@{b:c;&:hover{d:e}}"
 let%test "what is not closed ends with the text" = List.for_all (fun css -> String.length (scoped ~scope:"x" css) >= 0) [ ".a { b: c"; ".a {"; ".a"; "/* x"; "'x"; ".a[ { }"; "\\" ]
