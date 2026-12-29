@@ -18,13 +18,11 @@ module Document = struct
   let remove_attr = remove_attribute
   let get_prop node name = to_text (get node name)
   let set_prop node name v = set node name (if name = "checked" then bool (v <> "") else text v)
-  let append node child = on node "appendChild" [| child |]
-  let insert_before node child = function Some after -> on node "insertBefore" [| child; after |] | None -> append node child
+  let insert_before node child = function Some after -> on node "insertBefore" [| child; after |] | None -> on node "appendChild" [| child |]
   let remove node child = on node "removeChild" [| child |]
-  let replace node by child = on node "replaceChild" [| by; child |]
   let parent node = there (get node "parentNode")
-  let child node i = there (call (get node "childNodes") "item" [| number (float_of_int i) |])
   let first_child node = there (get node "firstChild")
+  let next node = there (get node "nextSibling")
   let node_tag node = match there (get node "tagName") with Some tag -> Some (String.lowercase_ascii (to_text tag)) | None -> None
   let is_text node = to_number (get node "nodeType") = 3.
 

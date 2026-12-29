@@ -32,6 +32,7 @@ The reconciler in `reconcile.ml` compares what was with what is, element by elem
 moved: the longest run that is in order already stays (the longest increasing subsequence). It knows the page only through `BACKEND`, so its tests run on a page of records.
 
 To take over a page of the server it walks through what is there, listens, and changes nothing. Where an element is not what it should be it makes the right one in its place.
+A component may have several nodes or none, `<>…</>`: with none it keeps its place with an empty text.
 
 ## To HTML
 

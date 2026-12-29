@@ -86,6 +86,24 @@ module Greeter = struct
   let island = Island.v "greeter.mlx" text make
 end
 
+(* fields without an element around them, and what is behind them *)
+module Fields = struct
+  let make ~name () =
+    on_mount (fun () -> set name "Ada");
+    <>
+      <input id="asked" value={!name} onInput={set name (target_value ())} />
+      {if !name = "" then <></> else <button id="forget" onClick={set name ""}>Forget</button>}
+    </>
+end
+
+module Asker = struct
+  let make (_ : string) () =
+    let name = signal "" in
+    <div class="asker"><Fields name /><output>{"Hello "}{!name}</output></div>
+
+  let island = Island.v "asker.mlx" Greeter.text make
+end
+
 (* it stands within the layout of the app, around the rooms of one den *)
 module Rooms = struct
   let make () =
@@ -130,7 +148,7 @@ let app =
 (* the rest of its pages is HTML *)
 let paper =
   { Mount.base = "/paper";
-    root = (fun () () -> <main>{Island.render Greeter.island "Ada"}{Island.render Greeter.island ""}<hr />{Island.render Greeter.island "Bo"}</main>);
+    root = (fun () () -> <main>{Island.render Greeter.island "Ada"}{Island.render Greeter.island ""}<hr />{Island.render Greeter.island "Bo"}{Island.render Asker.island "who"}</main>);
     router = Router.make ~base:"/paper" () |> Router.page "/" (fun _ () -> text "");
     document;
     app = "paper";

@@ -22,16 +22,14 @@ module type BACKEND = sig
   val remove_attr : node -> string -> unit
   val set_prop : node -> string -> string -> unit   (* value/checked as live property *)
   val get_prop : node -> string -> string
-  val append : node -> node -> unit                 (* parent child *)
   (* insert [child] before [ref] under [parent]; [ref = None] appends. The DOM insertBefore — the
      minimal-move primitive keyed reconciliation needs to reorder without re-appending every node. *)
   val insert_before : node -> node -> node option -> unit
   val remove : node -> node -> unit                 (* parent child *)
-  val replace : node -> node -> node -> unit        (* parent new old *)
   val parent : node -> node option
   val listen : node -> string -> (unit -> unit) ref -> unit  (* attach a handler over the ref *)
-  val child : node -> int -> node option            (* nth child (hydration) *)
   val first_child : node -> node option
+  val next : node -> node option                    (* the sibling behind it *)
   (* hydration validation: the kind of an adopted SSR node, so hydrate can detect SSR/CSR drift
      instead of blindly adopting the wrong node. [node_tag] is the element's tag name LOWERCASED
      ([Some "div"]), or [None] for a non-element (text/comment); [is_text] is true for a text node. *)
@@ -77,9 +75,15 @@ module Make (B : BACKEND) = struct
   and mcomp = { mcid : string; mckey : string option; mutable msub : mounted;
                 meff : reaction; cleanups : (unit -> unit) list ref;
                 mfeed : (Obj.t -> unit) option   (* the props cell's setter, if [make] has props *) }
-  and mounted = MText of B.node | MElem of melem | MComp of mcomp
+  (* What a component gives without an element around it is a list, and never an empty one: with nothing to show it has an empty text, which keeps its place. *)
+  and mfrag = { mutable items : mounted list }
+  and mounted = MText of B.node | MElem of melem | MComp of mcomp | MFrag of mfrag
 
-  let rec mnode = function MText n -> n | MElem e -> e.node | MComp mc -> mnode mc.msub
+  let rec first = function MText n -> n | MElem e -> e.node | MComp mc -> first mc.msub | MFrag f -> first (List.hd f.items)
+  let rec last = function MFrag f -> last (List.nth f.items (List.length f.items - 1)) | MComp mc -> last mc.msub | m -> first m
+  let rec put parent before = function MFrag f -> List.iter (put parent before) f.items | MComp mc -> put parent before mc.msub | m -> B.insert_before parent (first m) before
+  let rec take_out parent = function MFrag f -> List.iter (take_out parent) f.items | MComp mc -> take_out parent mc.msub | m -> B.remove parent (first m)
+  let items_of l = match flatten l with [] -> [ Text "" ] | items -> items
   (* an element listens once for each event, and calls what the last render gave *)
   let handled node handlers ev f =
     match List.assoc_opt ev handlers with
@@ -102,7 +106,7 @@ module Make (B : BACKEND) = struct
   let rec create = function
     | Text s -> MText (B.create_text s)
     | Comp (_, c) -> mount_comp c
-    | Fragment _ -> MText (B.create_text "")
+    | Fragment (_, l) -> MFrag { items = List.map create (items_of l) }
     (* [Raw] is the SERVER-only escape hatch (to_html emits it verbatim). The client backend has no
        markup-injection op by design (XSS posture), so a Raw created client-side degrades to an INERT
        text node showing the markup source — visible and debuggable, never executed. *)
@@ -113,11 +117,11 @@ module Make (B : BACKEND) = struct
       let handlers = List.fold_left (put_attr node) [] attrs in
       let children =
         Leaving.with_ref in_svg (svg && tag <> "foreignObject") (fun () ->
-            List.map (fun ch -> let m = create ch in B.append node (mnode m); m) (flatten children))
+            List.map (fun ch -> let m = create ch in put node None m; m) (flatten children))
       in
       MElem { tag; key; node; attrs; children; handlers }
 
-  and instantiate ~first (c : comp) =
+  and instantiate begin_with (c : comp) =
     let cleanups = ref [] in
     let current_cleanups = (rt ()).current_cleanups in
     let saved = !current_cleanups in
@@ -128,7 +132,7 @@ module Make (B : BACKEND) = struct
     let render = Leaving.with_ref feed_slot (Some slot) c.setup in
     let sub = ref (`R (render, None)) in
     (* the enclosing mcomp, once built — the re-render effect must write the fresh mounted BACK into
-       it (not only into [sub]): [mnode]/[unmount]/keyed moves all read [mcomp.msub], and a re-render
+       it (not only into [sub]): [first]/[unmount]/keyed moves all read [mcomp.msub], and a re-render
        whose root changes shape REPLACES the node, so a stale [msub] would point at detached DOM *)
     let mc_ref = ref None in
     let eff =
@@ -139,8 +143,8 @@ module Make (B : BACKEND) = struct
             match !mc_ref with Some mc -> mc.msub <- nm | None -> ()
           in
           (match m with
-           | None -> update (first v)
-           | Some old -> (match B.parent (mnode old) with
+           | None -> update (begin_with v)
+           | Some old -> (match B.parent (first old) with
                | Some p -> update (under p (fun () -> reconcile ~parent:p old v))
                | None -> ())))
     in
@@ -150,39 +154,43 @@ module Make (B : BACKEND) = struct
     let mc = { mcid = c.cid; mckey = c.ckey; msub = m; meff = eff; cleanups; mfeed = !slot } in
     mc_ref := Some mc;
     MComp mc
-  and mount_comp c = instantiate ~first:create c
+  and mount_comp c = instantiate create c
 
-  (* the adopted SSR node [dom] doesn't match what this vnode expects (SSR/CSR drift): build the
-     node fresh and swap it in over the wrong one, so a [<div>] vnode never silently adopts a
-     [<span>] and patches the wrong node. *)
-  and hydrate_recover dom vnode =
-    let m = match B.parent dom with Some p -> under p (fun () -> create vnode) | None -> create vnode in
-    (match B.parent dom with Some p -> B.replace p (mnode m) dom | None -> ());
-    m
-
-  and hydrate dom = function
-    | Text _ as v ->
-      (* the adoptee must be a text node; a drifted element here would be patched as text *)
-      if B.is_text dom then MText dom else hydrate_recover dom v
-    | Comp (_, c) -> instantiate ~first:(fun v -> hydrate dom v) c
-    | Fragment _ -> MText dom
+  (* Takes over what the server has rendered from [at] on, and makes what is not there. A node of another kind than expected is replaced, so nothing is ever patched
+     that is not what it seems. [more]: right behind it comes what may be text too. On a page two texts beside each other are one node. *)
+  and hydrate ~parent ~more at vnode =
+    let made () = let m = under parent (fun () -> create vnode) in put parent at m; m in
+    match at, vnode with
+    | _, Comp (_, c) -> instantiate (hydrate ~parent ~more at) c
+    | _, Fragment (_, l) -> MFrag { items = hydrate_all ~parent ~more at (items_of l) }
     (* Raw was SSR-emitted verbatim — adopt whatever node it produced as-is (opaque, never patched) *)
-    | Raw _ -> MText dom
-    | (Elem { tag; key; attrs; children; _ }) as v ->
-      (* tag must match; otherwise adopt-in-place would corrupt the tree on the first patch *)
-      if B.node_tag dom <> Some (String.lowercase_ascii tag) then hydrate_recover dom v
-      else begin
-        let handlers = List.fold_left (fun handlers -> function Handler (ev, f) -> handled dom handlers ev f | Attr _ -> handlers) [] attrs in
-        let children = List.mapi (fun i ch ->
-          match B.child dom i with
-          | Some d -> hydrate d ch
-          | None -> let m = under dom (fun () -> create ch) in B.append dom (mnode m); m) (flatten children) in
-        MElem { tag; key; node = dom; attrs; children; handlers }
-      end
+    | Some dom, Raw _ -> MText dom
+    | Some dom, Text s when B.is_text dom && not (more && s = "") ->
+      if more then begin
+        let all = B.get_text dom and n = String.length s in
+        if String.length all > n && String.starts_with ~prefix:s all then begin
+          B.set_text dom s;
+          B.insert_before parent (B.create_text (String.sub all n (String.length all - n))) (B.next dom)
+        end
+      end;
+      MText dom
+    | Some dom, Elem { tag; key; attrs; children; _ } when B.node_tag dom = Some (String.lowercase_ascii tag) ->
+      let handlers = List.fold_left (fun handlers -> function Handler (ev, f) -> handled dom handlers ev f | Attr _ -> handlers) [] attrs in
+      MElem { tag; key; node = dom; attrs; children = hydrate_all ~parent:dom ~more:false (B.first_child dom) (flatten children); handlers }
+    (* the server says nothing of an empty text *)
+    | None, _ | _, Text "" -> made ()
+    | Some dom, _ -> let m = made () in B.remove parent dom; m
+
+  and hydrate_all ~parent ~more at = function
+    | [] -> []
+    | v :: rest ->
+      let m = hydrate ~parent ~more:(match rest with [] -> more | Elem _ :: _ -> false | _ -> true) at v in
+      m :: hydrate_all ~parent ~more (B.next (last m)) rest
 
   and unmount = function
     | MComp mc -> List.iter (fun f -> f ()) !(mc.cleanups); dispose mc.meff; unmount mc.msub
     | MElem e -> List.iter unmount e.children
+    | MFrag f -> List.iter unmount f.items
     | MText _ -> ()
 
   and patch_attrs e new_attrs =
@@ -204,23 +212,25 @@ module Make (B : BACKEND) = struct
     | MText t, Text s -> (if B.get_text t <> s then B.set_text t s); m
     | MElem e, Elem { tag; attrs; children; _ } when e.tag = tag ->
       patch_attrs e attrs; e.attrs <- attrs;
-      e.children <- reconcile_children ~parent:e.node e.children (flatten children); m
+      e.children <- reconcile_children ~parent:e.node ~behind:None e.children (flatten children); m
+    | MFrag f, Fragment (_, l) -> f.items <- reconcile_children ~parent ~behind:(B.next (last m)) f.items (items_of l); m
     | MComp mc, Comp (_, c) when mc.mcid = c.cid && mc.mckey = c.ckey ->
       (* kept: no second setup — but the parent re-described it, so feed it the new props *)
       (match mc.mfeed with
        | Some deliver -> Leaving.with_ref feeding (Some deliver) (fun () -> let (_ : unit -> vnode) = c.setup () in ())
        | None -> ());
       m
-    | _ -> unmount m; let m' = under parent (fun () -> create vnode) in B.replace parent (mnode m') (mnode m); m'
+    | _ -> unmount m; let m' = under parent (fun () -> create vnode) in put parent (Some (first m)) m'; take_out parent m; m'
 
-  and reconcile_children ~parent olds news =
-    under parent (fun () -> if List.exists has_key news then keyed ~parent olds news else positional ~parent olds news)
-  and positional ~parent olds news = match olds, news with
-    | o :: os, n :: ns -> let m = reconcile ~parent o n in m :: positional ~parent os ns
-    | [], n :: ns -> let m = create n in B.append parent (mnode m); m :: positional ~parent [] ns
-    | o :: os, [] -> unmount o; B.remove parent (mnode o); positional ~parent os []
+  (* [behind] is the node that comes after all of them, if they are not the last ones there *)
+  and reconcile_children ~parent ~behind olds news =
+    under parent (fun () -> if List.exists has_key news then keyed ~parent ~behind olds news else positional ~parent ~behind olds news)
+  and positional ~parent ~behind olds news = match olds, news with
+    | o :: os, n :: ns -> let m = reconcile ~parent o n in m :: positional ~parent ~behind os ns
+    | [], n :: ns -> let m = create n in put parent behind m; m :: positional ~parent ~behind [] ns
+    | o :: os, [] -> unmount o; take_out parent o; positional ~parent ~behind os []
     | [], [] -> []
-  and keyed ~parent olds news =
+  and keyed ~parent ~behind olds news =
     (* A child without a key beside some with keys is known by its number among those without. A key of somebody's never begins with a NUL. *)
     let identities key_of l =
       let u = ref 0 in
@@ -245,14 +255,13 @@ module Make (B : BACKEND) = struct
           old_idx.(i) <- oi
         | _ -> result.(i) <- create vn (* fresh: old_idx stays -1 *)) news;
     (* remove the olds that no longer appear *)
-    List.iter2 (fun k m -> if not (is_used k) then begin unmount m; B.remove parent (mnode m) end)
+    List.iter2 (fun k m -> if not (is_used k) then begin unmount m; take_out parent m end)
       (identities key_of_m olds) olds;
     (* From right to left, so what each is put before is in its place already. *)
     let stay = lis_mask old_idx in
     for i = n - 1 downto 0 do
       if not (i >= 0 && old_idx.(i) >= 0 && stay.(i)) then begin
-        let ref_node = if i + 1 < n then Some (mnode result.(i + 1)) else None in
-        B.insert_before parent (mnode result.(i)) ref_node
+        put parent (if i + 1 < n then Some (first result.(i + 1)) else behind) result.(i)
       end
     done;
     Array.to_list result
@@ -263,9 +272,7 @@ module Make (B : BACKEND) = struct
     let eff = mk_reaction (fun () ->
         let vnode = render () in
         match !mounted with
-        | None -> (match B.first_child container with
-            | Some first -> mounted := Some (hydrate first vnode)
-            | None -> let m = create vnode in B.append container (mnode m); mounted := Some m)
+        | None -> mounted := Some (hydrate ~parent:container ~more:false (B.first_child container) vnode)
         | Some m -> mounted := Some (reconcile ~parent:container m vnode)) in
     run_effect eff;
     fun () ->
@@ -306,12 +313,11 @@ module%fixture Fake = struct
        p.kids <- List.concat_map (fun x -> if x == r then [ c; r ] else [ x ]) p.kids);
     c.par <- Some p
   let remove _ c = detach c
-  let replace p nw od = detach nw;
-    p.kids <- List.concat_map (fun x -> if x == od then [ nw ] else [ x ]) p.kids;
-    nw.par <- Some p; od.par <- None
   let parent n = n.par
   let listen _ _ _ = ()
-  let child n i = List.nth_opt n.kids i
+  let next n =
+    let rec behind = function x :: (y :: _ as rest) -> if x == n then Some y else behind rest | _ -> None in
+    Option.bind n.par (fun p -> behind p.kids)
   let first_child n = match n.kids with x :: _ -> Some x | [] -> None
   let node_tag n = Option.map String.lowercase_ascii n.tag
   let is_text n = n.tag = None
@@ -420,6 +426,48 @@ let%test "a comp whose root changed shape is still replaceable by its parent (ms
   set show false (* the parent replaces the comp — must target the CURRENT node, not the stale one *);
   let div = List.hd root.Fake.kids in
   match div.Fake.kids with [ only ] -> only.Fake.tag = None && only.Fake.text = "z" | _ -> false
+
+(* what stands on a page, with [|] between its nodes *)
+let%fixture rec shown n =
+  match n.Fake.tag with None -> n.Fake.text | Some tag -> "<" ^ tag ^ ">" ^ String.concat "|" (List.map shown n.Fake.kids)
+
+let%fixture parts_of items = comp ~cid:"parts" (fun () () -> frag (List.map (function "" -> text "" | s when s.[0] = '-' -> text (String.sub s 1 (String.length s - 1)) | s -> h s [] []) (get items)))
+
+let%test "a component may have several nodes or none, and they stay between what is before and behind it" =
+  let items = signal [ "a"; "b" ] in
+  let root = Fake.create_element "" in
+  let _ = D.mount_root root (fun () -> h "p" [] [ h "i" [] []; parts_of items; h "u" [] [] ]) in
+  let after new_ones = set items new_ones; shown root in
+  let first = shown root in
+  let more = after [ "a"; "b"; "-x"; "s" ] in
+  let none = after [] in
+  let again = after [ "b" ] in
+  [ first; more; none; again ] = [ "<><p><i>|<a>|<b>|<u>"; "<><p><i>|<a>|<b>|x|<s>|<u>"; "<><p><i>||<u>"; "<><p><i>|<b>|<u>" ]
+
+let%test "with keys a component moves with all of its nodes, and goes with all of them" =
+  let order = signal [ "1"; "2"; "3" ] in
+  let pair k = comp ~cid:"pair" ~key:k (fun () () -> frag [ h "dt" [] [ text k ]; h "dd" [] [] ]) in
+  let root = Fake.create_element "" in
+  let _ = D.mount_root root (fun () -> h "dl" [] (List.map pair (get order))) in
+  let after new_order = set order new_order; shown root in
+  let turned = after [ "3"; "1"; "2" ] in
+  let fewer = after [ "2" ] in
+  [ turned; fewer ] = [ "<><dl><dt>3|<dd>|<dt>1|<dd>|<dt>2|<dd>"; "<><dl><dt>2|<dd>" ]
+
+let%test "what the server has rendered of such a component is taken over, node by node" =
+  let hydrated rendered view =
+    let root = Fake.create_element "" and p = Fake.create_element "p" in
+    Fake.append root p;
+    List.iter (Fake.append p) rendered;
+    let _ = D.mount_root root (fun () -> h "p" [] view) in
+    let here = p.Fake.kids in
+    (shown root, List.for_all (fun n -> List.memq n here) (List.filter (fun n -> n.Fake.tag <> None) rendered))
+  in
+  let el = Fake.create_element and tx = Fake.create_text in
+  hydrated [ el "a"; el "b"; el "u" ] [ parts_of (signal [ "a"; "b" ]); h "u" [] [] ] = ("<><p><a>|<b>|<u>", true)
+  && hydrated [ el "u" ] [ parts_of (signal []); h "u" [] [] ] = ("<><p>|<u>", true)
+  && hydrated [ el "u" ] [ text ""; h "u" [] [] ] = ("<><p>|<u>", true)
+  && hydrated [ tx "Hello Ada!"; el "u" ] [ text "Hello "; parts_of (signal [ "-Ada" ]); text "!"; h "u" [] [] ] = ("<><p>Hello |Ada|!|<u>", true)
 
 (* a keyed list renderer + a model signal, with a helper that re-renders and reports how many
    already-attached nodes were repositioned. *)

@@ -113,3 +113,11 @@ let%browser "a page that is still, but for its islands" = fun page ->
   |> expect_js ~descr:"an island knows the address" "[...document.querySelectorAll('.greeter')].every(p => p.title === '/papera')"
   |> expect_texts ".greeter output" [ "1"; "0"; "2" ]
   |> expect_js "document.querySelectorAll('script[src]').length === 1" |> ignore
+
+let%browser "fields without an element around them live, too, and stay before what is behind them" = fun page ->
+  let is_there names = expect_js ~descr:("there is " ^ names) ("[...document.querySelector('.asker').children].map(e => e.localName).join() === '" ^ names ^ "'") in
+  page |> kept |> goto "/paper" |> alive |> expect_text ".asker output" "Hello Ada" |> is_there "input,button,output"
+  |> expect_js ~descr:"the field is what the server has sent, and says what is known" "(e => e.fromServer && e.value === 'Ada')(document.querySelector('#asked'))"
+  |> fill "#asked" "Bo" |> expect_text ".asker output" "Hello Bo"
+  |> click "#forget" |> expect_text ".asker output" "Hello" |> is_there "input,output"
+  |> fill "#asked" "Cleo" |> expect_text ".asker output" "Hello Cleo" |> is_there "input,button,output" |> ignore

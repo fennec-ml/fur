@@ -772,24 +772,21 @@ module type BACKEND = sig
 
   val get_prop : node -> string -> string
 
-  (** The first is the parent, here and below. *)
-  val append : node -> node -> unit
-
-  (** Before this one, or at the end. *)
+  (** [insert_before parent node before]: before this one, or at the end. *)
   val insert_before : node -> node -> node option -> unit
 
+  (** The first is the parent. *)
   val remove : node -> node -> unit
-
-  (** [replace parent by this] *)
-  val replace : node -> node -> node -> unit
 
   val parent : node -> node option
 
   (** Call what is in the ref when it is called. *)
   val listen : node -> string -> (unit -> unit) ref -> unit
 
-  val child : node -> int -> node option
   val first_child : node -> node option
+
+  (** The one behind it, with the same parent. *)
+  val next : node -> node option
 
   (** In small letters. [None] for a text. *)
   val node_tag : node -> string option

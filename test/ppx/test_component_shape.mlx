@@ -18,7 +18,6 @@ module Fake = struct
   let set_prop n k v = set_attr n k v
   let get_prop n k = Option.value ~default:"" (get_attr n k)
   let detach c = match c.par with Some p -> p.kids <- List.filter (fun x -> x != c) p.kids; c.par <- None | None -> ()
-  let append p c = detach c; p.kids <- p.kids @ [ c ]; c.par <- Some p
   let insert_before p c r =
     detach c;
     (match r with
@@ -26,12 +25,11 @@ module Fake = struct
      | Some r -> p.kids <- List.concat_map (fun x -> if x == r then [ c; r ] else [ x ]) p.kids);
     c.par <- Some p
   let remove _ c = detach c
-  let replace p nw od = detach nw;
-    p.kids <- List.concat_map (fun x -> if x == od then [ nw ] else [ x ]) p.kids;
-    nw.par <- Some p; od.par <- None
   let parent n = n.par
   let listen _ _ _ = ()
-  let child n i = List.nth_opt n.kids i
+  let next n =
+    let rec behind = function x :: (y :: _ as rest) -> if x == n then Some y else behind rest | _ -> None in
+    Option.bind n.par (fun p -> behind p.kids)
   let first_child n = match n.kids with x :: _ -> Some x | [] -> None
   let node_tag n = Option.map String.lowercase_ascii n.tag
   let is_text n = n.tag = None
